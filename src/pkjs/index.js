@@ -1,8 +1,5 @@
-var Clay = require('pebble-clay');
-var clayConfig = require('./config');
-var customClay = require('./custom-clay');
+var configPage = require('./config-page.generated');
 var backupUtils = require('./backup-utils');
-var clay = new Clay(clayConfig, customClay, { autoHandleEvents: false });
 
 var clampInt = backupUtils.clampInt;
 var snapToStep = backupUtils.snapToStep;
@@ -136,31 +133,23 @@ function sendPendingRestoreToWatch(onDone) {
   }
 }
 
-// We must manually handle events to support the Gadgetbridge workarounds
-// but Clay still handles the UI generation.
-Pebble.addEventListener('showConfiguration', function(e) {
+// Open the self-contained offline settings page with injected state
+Pebble.addEventListener('showConfiguration', function() {
   migrateSavedClaySettings();
-  var historyStr = localStorage.getItem("pushup_history") || "[]";
+  var historyArr = loadStoredHistory();
   var savedSettingsRaw = {};
   try {
     savedSettingsRaw = JSON.parse(localStorage.getItem("clay-settings") || "{}");
   } catch (err) {}
   var effectiveSettings = backupUtils.sanitizeSettings(savedSettingsRaw);
   var cachedWatchState = loadCachedWatchState();
-  clay.meta.userData = {
-    historyStr: historyStr,
+  var url = configPage.generateConfigUrl({
     settings: effectiveSettings,
+    history: historyArr,
     watchState: cachedWatchState
-  };
-  Pebble.openURL(clay.generateUrl());
+  });
+  Pebble.openURL(url);
 });
-
-function unwrapClayValue(entry) {
-  if (entry && typeof entry === 'object' && entry.value !== undefined) {
-    return entry.value;
-  }
-  return entry;
-}
 
 function handleBackupRestorePayload(payload) {
   var mode = payload.mode === 'replace' ? 'replace' : 'merge';
@@ -231,91 +220,40 @@ function handleBackupRestorePayload(payload) {
 }
 
 Pebble.addEventListener('webviewclosed', function(e) {
-  if (e && !e.response) {
+  if (!e || !e.response || e.response === 'CANCELLED' || e.response === 'null' || e.response === '{}') {
     return;
   }
 
-  // Intercept full JSON backup restore payload before standard Clay settings parsing
+  var parsedResponse;
   try {
-    var decodedResponse = decodeURIComponent(e.response);
-    if (decodedResponse && decodedResponse.charAt(0) === '{') {
-      var parsedResponse = JSON.parse(decodedResponse);
-      if (parsedResponse && parsedResponse.__BACKUP_RESTORE__ === true) {
-        handleBackupRestorePayload(parsedResponse);
-        return;
-      }
-    }
-  } catch (err) {}
-
-  // Pass convert=false so Clay returns named keys (e.g. "DAILY_GOAL") instead of
-  // numeric messageKey strings ("10001"), ensuring every field is properly parsed as an integer.
-  var dict = clay.getSettings(e.response, false);
-
-  // Extract and validate settings before sending via the Gadgetbridge wrapper
-  var msg = {};
-  for (var key in dict) {
-    if (dict.hasOwnProperty(key)) {
-      var rawVal = unwrapClayValue(dict[key]);
-      if (key === 'LANGUAGE') {
-        msg[key] = clampInt(rawVal, 0, 1, 0);
-      } else if (key === 'REMINDER_STYLE') {
-        msg[key] = clampInt(rawVal, 0, 2, 0);
-      } else if (key === 'DAILY_GOAL') {
-        msg[key] = clampInt(rawVal, 5, 500, 30);
-      } else if (key === 'REMINDER_INTERVAL') {
-        msg[key] = snapToStep(rawVal, 15, 15, 240, 60);
-      } else if (key === 'ACTIVE_START_HOUR') {
-        msg[key] = clampInt(rawVal, 0, 23, 8);
-      } else if (key === 'ACTIVE_END_HOUR') {
-        msg[key] = clampInt(rawVal, 0, 23, 20);
-      } else if (key === 'AUTO_DISMISS_DURATION') {
-        msg[key] = snapToStep(rawVal, 5, 0, 120, 20);
-      } else if (key === 'STRICT_MODE') {
-        msg[key] = (rawVal === true || rawVal === 1 || rawVal === '1' || rawVal === 'true') ? 1 : 0;
-      } else {
-        msg[key] = rawVal;
-      }
+    var decoded = e.response.charAt(0) === '{' ? e.response : decodeURIComponent(e.response);
+    parsedResponse = JSON.parse(decoded);
+  } catch (err) {
+    try {
+      parsedResponse = JSON.parse(e.response);
+    } catch (err2) {
+      console.log("Pushups JS: Failed to parse webview response: " + err2);
+      return;
     }
   }
 
-  // Enforce ACTIVE_START_HOUR < ACTIVE_END_HOUR
-  if (msg.ACTIVE_START_HOUR !== undefined && msg.ACTIVE_END_HOUR !== undefined) {
-    if (msg.ACTIVE_START_HOUR >= msg.ACTIVE_END_HOUR) {
-      if (msg.ACTIVE_START_HOUR < 23) {
-        msg.ACTIVE_END_HOUR = msg.ACTIVE_START_HOUR + 1;
-      } else {
-        msg.ACTIVE_START_HOUR = 22;
-        msg.ACTIVE_END_HOUR = 23;
-      }
-    }
+  if (!parsedResponse || typeof parsedResponse !== 'object') {
+    return;
   }
 
-  // Persist sanitized values for select/input controls and STRICT_MODE toggle on next open
-  try {
-    var stored = JSON.parse(localStorage.getItem("clay-settings") || "{}");
-    var stringKeys = [
-      'LANGUAGE',
-      'REMINDER_STYLE',
-      'DAILY_GOAL',
-      'REMINDER_INTERVAL',
-      'ACTIVE_START_HOUR',
-      'ACTIVE_END_HOUR',
-      'AUTO_DISMISS_DURATION'
-    ];
-    for (var s = 0; s < stringKeys.length; s++) {
-      var sk = stringKeys[s];
-      if (msg[sk] !== undefined) {
-        stored[sk] = String(msg[sk]);
-      }
-    }
-    if (msg.STRICT_MODE !== undefined) {
-      stored.STRICT_MODE = (msg.STRICT_MODE === 1);
-    }
-    localStorage.setItem("clay-settings", JSON.stringify(stored));
-  } catch (err) {}
+  // Intercept full JSON backup restore payload
+  if (parsedResponse.__BACKUP_RESTORE__ === true) {
+    handleBackupRestorePayload(parsedResponse);
+    return;
+  }
 
-  // Send settings to watch using the Gadgetbridge compatibility wrapper
-  var prepared = prepareMessage(msg);
+  var sanitized = backupUtils.sanitizeSettings(parsedResponse);
+
+  // Persist sanitized values under the existing key for backwards compatibility
+  saveClaySettingsFromSanitized(sanitized);
+
+  // Send integer settings to watch using the Gadgetbridge compatibility wrapper
+  var prepared = prepareMessage(buildWatchSettingsMessage(sanitized));
   Pebble.sendAppMessage(prepared, function() {
     console.log("Pushups JS: Settings sent to watch successfully.");
   }, function(err) {
