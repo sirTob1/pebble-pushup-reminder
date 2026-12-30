@@ -91,6 +91,27 @@ module.exports = [
         "min": 0,
         "max": 120,
         "step": 5
+      },
+      {
+        "type": "select",
+        "messageKey": "REMINDER_STYLE",
+        "defaultValue": "0",
+        "label": "Reminder Style / Erinnerungs-Stil",
+        "description": "Choose Classic or enable context-aware Motivational / Passive-Aggressive quotes.",
+        "options": [
+          {
+            "label": "Classic / Klassisch",
+            "value": "0"
+          },
+          {
+            "label": "Motivator",
+            "value": "1"
+          },
+          {
+            "label": "Passive-Aggressive / Passiv-Aggressiv",
+            "value": "2"
+          }
+        ]
       }
     ]
   },

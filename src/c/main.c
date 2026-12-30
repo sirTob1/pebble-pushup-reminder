@@ -1,4 +1,5 @@
 #include <pebble.h>
+#include "quotes.h"
 
 // ============================================================================
 // Constants & Persist Keys
@@ -18,6 +19,9 @@
 #define PERSIST_KEY_AUTO_DISMISS_DURATION 13
 #define PERSIST_KEY_STRICT_MODE       14
 #define PERSIST_KEY_SNOOZE_UNTIL      15
+#define PERSIST_KEY_REMINDER_STYLE    16
+#define PERSIST_KEY_DAILY_IGNORES     17
+#define PERSIST_KEY_QUOTE_STATE       18
 
 // Default values
 #define DEFAULT_DAILY_GOAL        30
@@ -83,6 +87,13 @@ static int      s_auto_dismiss_duration = DEFAULT_AUTO_DISMISS_DURATION;
 static bool     s_strict_mode       = false;
 static AppTimer *s_auto_dismiss_timer = NULL;
 static time_t   s_snooze_until      = 0;
+static ReminderStyle s_reminder_style = REMINDER_STYLE_CLASSIC;
+static uint8_t  s_daily_ignores     = 0;
+static char     s_current_reminder_quote[QUOTE_MAX_LEN] = "";
+static char     s_current_feedback_quote[QUOTE_MAX_LEN] = "";
+static bool     s_feedback_goal_met = false;
+static bool     s_feedback_close_app_after = false;
+static AppTimer *s_feedback_timer   = NULL;
 
 // Daily tracking state
 static uint16_t s_daily_count = 0;
@@ -109,6 +120,11 @@ static Layer  *s_picker_layer  = NULL;
 
 static Window *s_reminder_window = NULL;
 static Layer  *s_reminder_layer  = NULL;
+static TextLayer *s_reminder_quote_layer = NULL;
+
+static Window *s_feedback_window = NULL;
+static Layer  *s_feedback_layer  = NULL;
+static TextLayer *s_feedback_text_layer = NULL;
 
 
 
@@ -149,6 +165,7 @@ static void run_adaptive_algorithm(void);
 
 static void open_quicklog(bool from_reminder);
 static void open_history(void);
+static void open_feedback_window(void);
 static void update_app_glance(void);
 
 
@@ -200,6 +217,20 @@ static void load_settings(void) {
   if (persist_exists(PERSIST_KEY_SNOOZE_UNTIL)) {
     s_snooze_until = (time_t)persist_read_int(PERSIST_KEY_SNOOZE_UNTIL);
   }
+  if (persist_exists(PERSIST_KEY_REMINDER_STYLE)) {
+    int style_val = persist_read_int(PERSIST_KEY_REMINDER_STYLE);
+    if (style_val < REMINDER_STYLE_CLASSIC || style_val > REMINDER_STYLE_PASSIVE_AGGRESSIVE) {
+      style_val = REMINDER_STYLE_CLASSIC;
+    }
+    s_reminder_style = (ReminderStyle)style_val;
+  }
+  if (persist_exists(PERSIST_KEY_DAILY_IGNORES)) {
+    int ignores_val = persist_read_int(PERSIST_KEY_DAILY_IGNORES);
+    if (ignores_val < 0) ignores_val = 0;
+    if (ignores_val > 255) ignores_val = 255;
+    s_daily_ignores = (uint8_t)ignores_val;
+  }
+  quotes_init(PERSIST_KEY_QUOTE_STATE);
   // Load history blob
   if (persist_exists(PERSIST_KEY_HISTORY)) {
     int bytes_read = persist_read_data(PERSIST_KEY_HISTORY, s_history, sizeof(s_history));
@@ -229,6 +260,9 @@ static void save_settings(void) {
   } else {
     persist_delete(PERSIST_KEY_SNOOZE_UNTIL);
   }
+  persist_write_int(PERSIST_KEY_REMINDER_STYLE, s_reminder_style);
+  persist_write_int(PERSIST_KEY_DAILY_IGNORES, s_daily_ignores);
+  quotes_save(PERSIST_KEY_QUOTE_STATE);
   // Save history blob
   persist_write_data(PERSIST_KEY_HISTORY, s_history, s_history_count * sizeof(DayRecord));
 }
@@ -410,6 +444,7 @@ static void check_and_reset_daily_count(void) {
 
     // Reset daily count and run adaptive algorithm
     s_daily_count = 0;
+    s_daily_ignores = 0;
     s_last_date_yday = today_yday;
     run_adaptive_algorithm();
     save_settings();
@@ -605,6 +640,54 @@ static void schedule_next_wakeup(void) {
 }
 
 // ============================================================================
+// Quote Text Layout Helper
+// ============================================================================
+static TextLayer* create_centered_quote_layer(Layer *parent,
+                                              const char *text,
+                                              int top_y,
+                                              int bottom_y) {
+  GRect bounds = layer_get_bounds(parent);
+  int h_inset = PBL_IF_ROUND_ELSE(16, 8);
+  int avail_w = bounds.size.w - 2 * h_inset;
+  int avail_h = bottom_y - top_y;
+  if (avail_h < 24) avail_h = 24;
+
+  const char *font_key = (bounds.size.h >= 200) ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD;
+  GFont font = fonts_get_system_font(font_key);
+
+  GSize content = graphics_text_layout_get_content_size(
+      text, font, GRect(0, 0, avail_w, avail_h),
+      GTextOverflowModeWordWrap, GTextAlignmentCenter);
+
+  int text_h = content.h + 6;
+  if (text_h > avail_h) text_h = avail_h;
+  int text_y = top_y + (avail_h - text_h) / 2;
+
+  TextLayer *tl = text_layer_create(GRect(h_inset, text_y, avail_w, text_h));
+  text_layer_set_background_color(tl, GColorClear);
+  text_layer_set_text_color(tl, GColorBlack);
+  text_layer_set_font(tl, font);
+  text_layer_set_text_alignment(tl, GTextAlignmentCenter);
+  text_layer_set_overflow_mode(tl, GTextOverflowModeWordWrap);
+  text_layer_set_text(tl, text);
+#ifdef PBL_ROUND
+  text_layer_enable_screen_text_flow_and_paging(tl, 8);
+#endif
+  layer_add_child(parent, text_layer_get_layer(tl));
+  return tl;
+}
+
+static void get_quote_layout_metrics(GRect bounds, int *header_h, int *footer_y) {
+#ifdef PBL_ROUND
+  *header_h = 44;
+  *footer_y = bounds.size.h - 32;
+#else
+  *header_h = (bounds.size.h >= 200) ? 40 : 32;
+  *footer_y = bounds.size.h - 20;
+#endif
+}
+
+// ============================================================================
 // Reminder Window (shown when wakeup fires)
 // ============================================================================
 static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
@@ -614,40 +697,85 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_fill_color(ctx, GColorWhite);
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
-  // Accent header bar
-  int header_h = 36;
+  if (s_reminder_style == REMINDER_STYLE_CLASSIC || s_current_reminder_quote[0] == '\0') {
+    // Classic layout (unchanged)
+    int header_h = 36;
+    graphics_context_set_fill_color(ctx, GColorRed);
+    graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
+
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, translate("PUSHUP ZEIT!", "PUSHUP TIME!"),
+                       fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(4, 4, bounds.size.w - 8, header_h - 4),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    // Progress display
+    static char progress_buf[32];
+    snprintf(progress_buf, sizeof(progress_buf), "%d / %d", s_daily_count, s_effective_daily_goal);
+
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, progress_buf,
+                       fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD),
+                       GRect(10, header_h + 15, bounds.size.w - 20, 50),
+                       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+
+    // Label
+    graphics_context_set_text_color(ctx, GColorDarkGray);
+    graphics_draw_text(ctx, translate("Pushups heute", "Push-ups today"),
+                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(10, header_h + 65, bounds.size.w - 20, 24),
+                       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+
+    // Dismiss hint
+    graphics_draw_text(ctx, translate("Sel: Log / Up: Snooze / Zurück: Weg",
+                                       "Sel: Log / Up: Snooze / Back: Dismiss"),
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(4, bounds.size.h - 20, bounds.size.w - 8, 16),
+                       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+    return;
+  }
+
+  // Quote-focused layout (Option A)
+  int header_h = 0;
+  int footer_y = 0;
+  get_quote_layout_metrics(bounds, &header_h, &footer_y);
+
   graphics_context_set_fill_color(ctx, GColorRed);
   graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
 
+  static char header_buf[32];
+  snprintf(header_buf, sizeof(header_buf), "PUSHUPS %d/%d", s_daily_count, s_effective_daily_goal);
+
   graphics_context_set_text_color(ctx, GColorWhite);
-  graphics_draw_text(ctx, translate("PUSHUP ZEIT!", "PUSHUP TIME!"),
-                     fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
-                     GRect(4, 4, bounds.size.w - 8, header_h - 4),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
-
-  // Progress display
-  static char progress_buf[32];
-  snprintf(progress_buf, sizeof(progress_buf), "%d / %d", s_daily_count, s_effective_daily_goal);
-
-  graphics_context_set_text_color(ctx, GColorBlack);
-  graphics_draw_text(ctx, progress_buf,
-                     fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD),
-                     GRect(10, header_h + 15, bounds.size.w - 20, 50),
-                     GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
-
-  // Label
-  graphics_context_set_text_color(ctx, GColorDarkGray);
-  graphics_draw_text(ctx, translate("Pushups heute", "Push-ups today"),
+#ifdef PBL_ROUND
+  graphics_draw_text(ctx, header_buf,
                      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(10, header_h + 65, bounds.size.w - 20, 24),
-                     GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+                     GRect(20, 16, bounds.size.w - 40, 24),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
+  const char *hdr_font = (bounds.size.w >= 180) ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD;
+  int hdr_text_h = (bounds.size.w >= 180) ? 28 : 22;
+  int hdr_text_y = (header_h - hdr_text_h) / 2 - 2;
+  if (hdr_text_y < 0) hdr_text_y = 0;
+  graphics_draw_text(ctx, header_buf,
+                     fonts_get_system_font(hdr_font),
+                     GRect(4, hdr_text_y, bounds.size.w - 8, hdr_text_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#endif
 
-  // Dismiss hint
-  graphics_draw_text(ctx, translate("Sel: Log / Up: Snooze / Zurück: Weg",
-                                     "Sel: Log / Up: Snooze / Back: Dismiss"),
+  // Compact footer hint
+  graphics_context_set_text_color(ctx, GColorDarkGray);
+#ifdef PBL_ROUND
+  graphics_draw_text(ctx, "SEL: Log | UP: Snooze",
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(4, bounds.size.h - 20, bounds.size.w - 8, 16),
-                     GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+                     GRect(24, footer_y, bounds.size.w - 48, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
+  graphics_draw_text(ctx, "SEL: Log | UP: Snooze",
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     GRect(4, footer_y, bounds.size.w - 8, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#endif
 }
 
 static void reminder_dismiss(ClickRecognizerRef recognizer, void *context);
@@ -662,6 +790,12 @@ static void reminder_dismiss(ClickRecognizerRef recognizer, void *context) {
   if (s_auto_dismiss_timer) {
     app_timer_cancel(s_auto_dismiss_timer);
     s_auto_dismiss_timer = NULL;
+  }
+
+  // Track ignored/dismissed reminder for daily escalation
+  if (s_daily_ignores < 255) {
+    s_daily_ignores++;
+    persist_write_int(PERSIST_KEY_DAILY_IGNORES, s_daily_ignores);
   }
 
   // Pop reminder window
@@ -714,10 +848,22 @@ static void reminder_window_load(Window *window) {
   layer_set_update_proc(s_reminder_layer, reminder_layer_update_proc);
   layer_add_child(window_layer, s_reminder_layer);
 
+  if (s_reminder_style != REMINDER_STYLE_CLASSIC && s_current_reminder_quote[0] != '\0') {
+    int header_h = 0;
+    int footer_y = 0;
+    get_quote_layout_metrics(bounds, &header_h, &footer_y);
+    s_reminder_quote_layer = create_centered_quote_layer(
+        window_layer, s_current_reminder_quote, header_h + 6, footer_y - 6);
+  }
+
   window_set_click_config_provider(window, reminder_click_config_provider);
 }
 
 static void reminder_window_unload(Window *window) {
+  if (s_reminder_quote_layer) {
+    text_layer_destroy(s_reminder_quote_layer);
+    s_reminder_quote_layer = NULL;
+  }
   layer_destroy(s_reminder_layer);
   s_reminder_layer = NULL;
 }
@@ -731,6 +877,30 @@ static void show_reminder(void) {
     vibes_enqueue_custom_pattern(pat);
   }
 
+  // Select context-aware quote when a quote style is active
+  if (s_reminder_style != REMINDER_STYLE_CLASSIC) {
+    time_t now = time(NULL);
+    struct tm *t = localtime(&now);
+    int current_hour = t ? t->tm_hour : 12;
+    uint16_t streak = calculate_streak();
+    if (quotes_get_reminder(s_reminder_style,
+                            s_language == LANG_EN,
+                            s_daily_count,
+                            s_effective_daily_goal,
+                            streak,
+                            s_daily_ignores,
+                            s_active_end_hour,
+                            current_hour,
+                            s_current_reminder_quote,
+                            sizeof(s_current_reminder_quote))) {
+      quotes_save(PERSIST_KEY_QUOTE_STATE);
+    } else {
+      s_current_reminder_quote[0] = '\0';
+    }
+  } else {
+    s_current_reminder_quote[0] = '\0';
+  }
+
   // Show reminder window
   if (!s_reminder_window) {
     s_reminder_window = window_create();
@@ -739,7 +909,27 @@ static void show_reminder(void) {
       .unload = reminder_window_unload
     });
   }
-  window_stack_push(s_reminder_window, true);
+
+  if (window_stack_contains_window(s_reminder_window)) {
+    if (s_reminder_quote_layer) {
+      text_layer_destroy(s_reminder_quote_layer);
+      s_reminder_quote_layer = NULL;
+    }
+    Layer *window_layer = window_get_root_layer(s_reminder_window);
+    if (s_reminder_style != REMINDER_STYLE_CLASSIC && s_current_reminder_quote[0] != '\0') {
+      GRect bounds = layer_get_bounds(window_layer);
+      int header_h = 0;
+      int footer_y = 0;
+      get_quote_layout_metrics(bounds, &header_h, &footer_y);
+      s_reminder_quote_layer = create_centered_quote_layer(
+          window_layer, s_current_reminder_quote, header_h + 6, footer_y - 6);
+    }
+    if (s_reminder_layer) {
+      layer_mark_dirty(s_reminder_layer);
+    }
+  } else {
+    window_stack_push(s_reminder_window, true);
+  }
 
   if (s_auto_dismiss_duration > 0) {
     if (s_auto_dismiss_timer) {
@@ -747,6 +937,147 @@ static void show_reminder(void) {
     }
     s_auto_dismiss_timer = app_timer_register(s_auto_dismiss_duration * 1000, auto_dismiss_timer_callback, NULL);
   }
+}
+
+// ============================================================================
+// Quick-Log Feedback Window (shown briefly when a quote style is active)
+// ============================================================================
+static void feedback_layer_update_proc(Layer *layer, GContext *ctx) {
+  GRect bounds = layer_get_bounds(layer);
+
+  // Background
+  graphics_context_set_fill_color(ctx, GColorWhite);
+  graphics_fill_rect(ctx, bounds, 0, GCornerNone);
+
+  int header_h = 0;
+  int footer_y = 0;
+  get_quote_layout_metrics(bounds, &header_h, &footer_y);
+
+#if defined(PBL_COLOR)
+  GColor hdr_color = s_feedback_goal_met ? GColorIslamicGreen : GColorCobaltBlue;
+#else
+  GColor hdr_color = GColorBlack;
+#endif
+  graphics_context_set_fill_color(ctx, hdr_color);
+  graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
+
+  static char fb_hdr_buf[32];
+  static char fb_ftr_buf[32];
+  if (s_feedback_goal_met) {
+    snprintf(fb_hdr_buf, sizeof(fb_hdr_buf), "%s", translate("ZIEL ERREICHT!", "GOAL REACHED!"));
+    snprintf(fb_ftr_buf, sizeof(fb_ftr_buf), "%d / %d", s_daily_count, s_effective_daily_goal);
+  } else {
+    snprintf(fb_hdr_buf, sizeof(fb_hdr_buf), "%d / %d", s_daily_count, s_effective_daily_goal);
+    snprintf(fb_ftr_buf, sizeof(fb_ftr_buf), "%s", translate("Gespeichert!", "Saved!"));
+  }
+
+  graphics_context_set_text_color(ctx, GColorWhite);
+#ifdef PBL_ROUND
+  graphics_draw_text(ctx, fb_hdr_buf,
+                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                     GRect(20, 16, bounds.size.w - 40, 24),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
+  const char *hdr_font = (bounds.size.w >= 180) ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD;
+  int hdr_text_h = (bounds.size.w >= 180) ? 28 : 22;
+  int hdr_text_y = (header_h - hdr_text_h) / 2 - 2;
+  if (hdr_text_y < 0) hdr_text_y = 0;
+  graphics_draw_text(ctx, fb_hdr_buf,
+                     fonts_get_system_font(hdr_font),
+                     GRect(4, hdr_text_y, bounds.size.w - 8, hdr_text_h),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#endif
+
+  graphics_context_set_text_color(ctx, GColorDarkGray);
+#ifdef PBL_ROUND
+  graphics_draw_text(ctx, fb_ftr_buf,
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     GRect(24, footer_y, bounds.size.w - 48, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
+  graphics_draw_text(ctx, fb_ftr_buf,
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     GRect(4, footer_y, bounds.size.w - 8, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#endif
+}
+
+static void feedback_close(void) {
+  if (s_feedback_timer) {
+    app_timer_cancel(s_feedback_timer);
+    s_feedback_timer = NULL;
+  }
+
+  bool close_all = s_feedback_close_app_after;
+  s_feedback_close_app_after = false;
+
+  if (close_all) {
+    window_stack_pop_all(true);
+  } else {
+    window_stack_pop(true);
+  }
+}
+
+static void feedback_timer_callback(void *data) {
+  s_feedback_timer = NULL;
+  feedback_close();
+}
+
+static void feedback_dismiss_handler(ClickRecognizerRef recognizer, void *context) {
+  feedback_close();
+}
+
+static void feedback_click_config_provider(void *context) {
+  window_single_click_subscribe(BUTTON_ID_UP, feedback_dismiss_handler);
+  window_single_click_subscribe(BUTTON_ID_DOWN, feedback_dismiss_handler);
+  window_single_click_subscribe(BUTTON_ID_SELECT, feedback_dismiss_handler);
+  window_single_click_subscribe(BUTTON_ID_BACK, feedback_dismiss_handler);
+}
+
+static void feedback_window_load(Window *window) {
+  Layer *window_layer = window_get_root_layer(window);
+  GRect bounds = layer_get_bounds(window_layer);
+
+  s_feedback_layer = layer_create(bounds);
+  layer_set_update_proc(s_feedback_layer, feedback_layer_update_proc);
+  layer_add_child(window_layer, s_feedback_layer);
+
+  int header_h = 0;
+  int footer_y = 0;
+  get_quote_layout_metrics(bounds, &header_h, &footer_y);
+  s_feedback_text_layer = create_centered_quote_layer(
+      window_layer, s_current_feedback_quote, header_h + 6, footer_y - 6);
+
+  window_set_click_config_provider(window, feedback_click_config_provider);
+
+  if (s_feedback_timer) {
+    app_timer_cancel(s_feedback_timer);
+  }
+  s_feedback_timer = app_timer_register(3000, feedback_timer_callback, NULL);
+}
+
+static void feedback_window_unload(Window *window) {
+  if (s_feedback_timer) {
+    app_timer_cancel(s_feedback_timer);
+    s_feedback_timer = NULL;
+  }
+  if (s_feedback_text_layer) {
+    text_layer_destroy(s_feedback_text_layer);
+    s_feedback_text_layer = NULL;
+  }
+  layer_destroy(s_feedback_layer);
+  s_feedback_layer = NULL;
+}
+
+static void open_feedback_window(void) {
+  if (!s_feedback_window) {
+    s_feedback_window = window_create();
+    window_set_window_handlers(s_feedback_window, (WindowHandlers) {
+      .load = feedback_window_load,
+      .unload = feedback_window_unload
+    });
+  }
+  window_stack_push(s_feedback_window, true);
 }
 
 // Wakeup handler (called if app is already running when wakeup fires)
@@ -1107,6 +1438,7 @@ static void quicklog_down_handler(ClickRecognizerRef recognizer, void *context) 
 static void quicklog_select_handler(ClickRecognizerRef recognizer, void *context) {
   if (s_quicklog_count > 0) {
     s_daily_count += s_quicklog_count;
+    s_daily_ignores = 0;
     save_settings();
     update_app_glance();
     send_pushup_log(s_quicklog_count);
@@ -1119,6 +1451,27 @@ static void quicklog_select_handler(ClickRecognizerRef recognizer, void *context
     
     APP_LOG(APP_LOG_LEVEL_INFO, "Pushups: Quick Log added %d, daily total now %d",
             s_quicklog_count, s_daily_count);
+
+    if (s_reminder_style != REMINDER_STYLE_CLASSIC) {
+      bool goal_met = (s_daily_count >= s_effective_daily_goal);
+      if (quotes_get_log_feedback(s_reminder_style,
+                                  s_language == LANG_EN,
+                                  goal_met,
+                                  s_current_feedback_quote,
+                                  sizeof(s_current_feedback_quote))) {
+        quotes_save(PERSIST_KEY_QUOTE_STATE);
+        s_feedback_goal_met = goal_met;
+        s_feedback_close_app_after = (s_opened_from_reminder && s_launched_by_wakeup);
+        open_feedback_window();
+        if (s_quicklog_window) {
+          window_stack_remove(s_quicklog_window, false);
+        }
+        if (s_opened_from_reminder && s_reminder_window && window_stack_contains_window(s_reminder_window)) {
+          window_stack_remove(s_reminder_window, false);
+        }
+        return;
+      }
+    }
             
     if (s_opened_from_reminder) {
       if (s_launched_by_wakeup) {
@@ -1248,7 +1601,19 @@ static void open_history(void) {
 // ============================================================================
 // Settings Menu Window
 // ============================================================================
-#define SETTINGS_MENU_NUM_ROWS 4
+#define SETTINGS_MENU_NUM_ROWS 5
+
+static const char* get_reminder_style_label(ReminderStyle style) {
+  switch (style) {
+    case REMINDER_STYLE_MOTIVATOR:
+      return "Motivator";
+    case REMINDER_STYLE_PASSIVE_AGGRESSIVE:
+      return translate("Passiv-Aggressiv", "Passive-Aggressive");
+    case REMINDER_STYLE_CLASSIC:
+    default:
+      return translate("Klassisch", "Classic");
+  }
+}
 
 static uint16_t settings_menu_get_num_rows(MenuLayer *menu_layer,
                                             uint16_t section_index,
@@ -1287,6 +1652,11 @@ static void settings_menu_draw_row(GContext *ctx, const Layer *cell_layer,
                            translate("Endzeit", "End Time"),
                            subtitle_buf, NULL);
       break;
+    case 4:
+      menu_cell_basic_draw(ctx, cell_layer,
+                           translate("Erinnerungs-Stil", "Reminder Style"),
+                           get_reminder_style_label(s_reminder_style), NULL);
+      break;
   }
 }
 
@@ -1305,6 +1675,12 @@ static void settings_menu_select_callback(MenuLayer *menu_layer,
       break;
     case 3:
       open_picker(PICKER_END_HOUR, s_active_end_hour, 1, 23, 1);
+      break;
+    case 4:
+      s_reminder_style = (ReminderStyle)(((int)s_reminder_style + 1) % 3);
+      save_settings();
+      vibes_short_pulse();
+      menu_layer_reload_data(menu_layer);
       break;
   }
 }
@@ -1380,6 +1756,10 @@ static void snooze_menu_select_callback(MenuLayer *menu_layer, MenuIndex *cell_i
     }
   }
   
+  if (s_reminder_window && window_stack_contains_window(s_reminder_window) && s_daily_ignores < 255) {
+    s_daily_ignores++;
+  }
+
   save_settings();
   schedule_next_wakeup();
   
@@ -1618,6 +1998,29 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     persist_write_bool(PERSIST_KEY_STRICT_MODE, s_strict_mode);
   }
 
+  // Reminder Style
+  Tuple *style_t = dict_find(iter, MESSAGE_KEY_REMINDER_STYLE);
+  if (style_t) {
+    int style_val = 0;
+    if (style_t->type == TUPLE_CSTRING) {
+      style_val = style_t->value->cstring[0] - '0';
+    } else if (style_t->type == TUPLE_INT) {
+      if (style_t->length == 1) style_val = style_t->value->int8;
+      else if (style_t->length == 2) style_val = style_t->value->int16;
+      else style_val = style_t->value->int32;
+    } else if (style_t->type == TUPLE_UINT) {
+      if (style_t->length == 1) style_val = style_t->value->uint8;
+      else if (style_t->length == 2) style_val = style_t->value->uint16;
+      else style_val = (int)style_t->value->uint32;
+    }
+    if (style_val < REMINDER_STYLE_CLASSIC || style_val > REMINDER_STYLE_PASSIVE_AGGRESSIVE) {
+      style_val = REMINDER_STYLE_CLASSIC;
+    }
+    s_reminder_style = (ReminderStyle)style_val;
+    persist_write_int(PERSIST_KEY_REMINDER_STYLE, s_reminder_style);
+    if (s_settings_menu_layer) menu_layer_reload_data(s_settings_menu_layer);
+  }
+
   // Sync Request
   Tuple *sync_req_t = dict_find(iter, MESSAGE_KEY_REQUEST_SYNC);
   if (sync_req_t) {
@@ -1696,7 +2099,20 @@ static void deinit(void) {
   // Save settings on exit
   save_settings();
 
+  // Cancel timers
+  if (s_auto_dismiss_timer) {
+    app_timer_cancel(s_auto_dismiss_timer);
+    s_auto_dismiss_timer = NULL;
+  }
+  if (s_feedback_timer) {
+    app_timer_cancel(s_feedback_timer);
+    s_feedback_timer = NULL;
+  }
+
   // Destroy windows
+  if (s_feedback_window) {
+    window_destroy(s_feedback_window);
+  }
   if (s_history_window) {
     window_destroy(s_history_window);
   }

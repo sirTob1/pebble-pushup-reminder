@@ -34,7 +34,8 @@
       "AUTO_DISMISS_DURATION",
       "STRICT_MODE",
       "REQUEST_SYNC",
-      "SYNC_OFFLINE_DATA"
+      "SYNC_OFFLINE_DATA",
+      "REMINDER_STYLE"
     ],
     "resources": {
       "media": [
@@ -43,6 +44,16 @@
           "type": "bitmap",
           "name": "IMAGE_MENU_ICON",
           "file": "images/menu_icon.png"
+        },
+        {
+          "type": "raw",
+          "name": "QUOTES_DE",
+          "file": "data/quotes_de.bin"
+        },
+        {
+          "type": "raw",
+          "name": "QUOTES_EN",
+          "file": "data/quotes_en.bin"
         }
       ]
     },

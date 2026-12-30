@@ -24,7 +24,7 @@ Pebble.addEventListener('webviewclosed', function(e) {
   var msg = {};
   for (var key in dict) {
     if (dict.hasOwnProperty(key)) {
-       if (key === 'LANGUAGE' && typeof dict[key] === 'string') {
+       if ((key === 'LANGUAGE' || key === 'REMINDER_STYLE') && typeof dict[key] === 'string') {
          msg[key] = parseInt(dict[key], 10);
        } else {
          msg[key] = dict[key];
@@ -53,7 +53,8 @@ var myMessageKeys = {
   "AUTO_DISMISS_DURATION": 10007,
   "STRICT_MODE": 10008,
   "REQUEST_SYNC": 10009,
-  "SYNC_OFFLINE_DATA": 10010
+  "SYNC_OFFLINE_DATA": 10010,
+  "REMINDER_STYLE": 10011
 };
 
 // Helper to duplicate payload keys (both string and integer) for Gadgetbridge and other runtimes
