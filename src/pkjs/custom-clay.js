@@ -62,6 +62,333 @@ module.exports = function(minified) {
     var historyStr = clayConfig.meta.userData && clayConfig.meta.userData.historyStr;
     if (!historyStr) historyStr = localStorage.getItem("pushup_history");
 
+    // ========================================================================
+    // Full JSON Backup & File-Based Restore (always available, even on empty history)
+    // ========================================================================
+    try {
+      var pendingBackup = null;
+      var exportBtnJson = document.getElementById('btn-export-json');
+      var copyBtnJson = document.getElementById('btn-copy-json');
+      var exportStatusEl = document.getElementById('json-export-status');
+      var exportBoxEl = document.getElementById('json-export-box');
+      var exportAreaEl = document.getElementById('json-export-area');
+      var closeExportBtn = document.getElementById('btn-close-json-export');
+      var selectFileBtn = document.getElementById('btn-select-backup-file');
+      var fileInputEl = document.getElementById('backup-file-input');
+      var fileStatusEl = document.getElementById('backup-file-status');
+      var restoreModeEl = document.getElementById('restore-mode-select');
+      var applyRestoreBtn = document.getElementById('btn-apply-restore');
+
+      function clampNum(val, min, max, fallback) {
+        var n = typeof val === 'number' ? Math.round(val) : parseInt(val, 10);
+        if (isNaN(n)) return fallback;
+        if (n < min) return min;
+        if (n > max) return max;
+        return n;
+      }
+
+      function snapNum(val, step, min, max, fallback) {
+        var n = clampNum(val, min, max, fallback);
+        var s = Math.round((n - min) / step) * step + min;
+        if (s < min) return min;
+        if (s > max) return max;
+        return s;
+      }
+
+      function setStatus(el, msg, type) {
+        if (!el) return;
+        el.style.display = 'block';
+        el.innerText = msg;
+        if (type === 'success') {
+          el.style.background = '#e6f4ea';
+          el.style.color = '#1e7e34';
+          el.style.border = '1px solid #b7dfbf';
+        } else if (type === 'error') {
+          el.style.background = '#fdecea';
+          el.style.color = '#b71c1c';
+          el.style.border = '1px solid #f5c6cb';
+        } else {
+          el.style.background = '#f0f4f8';
+          el.style.color = '#334155';
+          el.style.border = '1px solid #cbd5e1';
+        }
+      }
+
+      function readLiveSettings() {
+        var fallback = (clayConfig.meta.userData && clayConfig.meta.userData.settings) || {};
+        function getVal(key, def) {
+          try {
+            var item = clayConfig.getItemByMessageKey(key);
+            if (item && typeof item.get === 'function') {
+              return item.get();
+            }
+          } catch (err) {}
+          return fallback[key] !== undefined ? fallback[key] : def;
+        }
+        var strictRaw = getVal('STRICT_MODE', false);
+        var s = {
+          LANGUAGE: clampNum(getVal('LANGUAGE', 0), 0, 1, 0),
+          DAILY_GOAL: clampNum(getVal('DAILY_GOAL', 30), 5, 500, 30),
+          STRICT_MODE: (strictRaw === true || strictRaw === 1 || strictRaw === '1' || strictRaw === 'true'),
+          REMINDER_INTERVAL: snapNum(getVal('REMINDER_INTERVAL', 60), 15, 15, 240, 60),
+          ACTIVE_START_HOUR: clampNum(getVal('ACTIVE_START_HOUR', 8), 0, 23, 8),
+          ACTIVE_END_HOUR: clampNum(getVal('ACTIVE_END_HOUR', 20), 0, 23, 20),
+          AUTO_DISMISS_DURATION: snapNum(getVal('AUTO_DISMISS_DURATION', 20), 5, 0, 120, 20),
+          REMINDER_STYLE: clampNum(getVal('REMINDER_STYLE', 0), 0, 2, 0)
+        };
+        if (s.ACTIVE_START_HOUR >= s.ACTIVE_END_HOUR) {
+          if (s.ACTIVE_START_HOUR < 23) {
+            s.ACTIVE_END_HOUR = s.ACTIVE_START_HOUR + 1;
+          } else {
+            s.ACTIVE_START_HOUR = 22;
+            s.ACTIVE_END_HOUR = 23;
+          }
+        }
+        return s;
+      }
+
+      function isStrictInt(v) {
+        return typeof v === 'number' && isFinite(v) && Math.floor(v) === v;
+      }
+
+      function buildCurrentBackupJson() {
+        var histArr = [];
+        try {
+          var parsedHist = JSON.parse(historyStr || '[]');
+          if (Array.isArray(parsedHist)) {
+            for (var i = 0; i < parsedHist.length; i++) {
+              var entry = parsedHist[i];
+              if (entry && isStrictInt(entry.time) && entry.time > 0 && isStrictInt(entry.count) && entry.count > 0) {
+                histArr.push([entry.time, entry.count]);
+              }
+            }
+          }
+        } catch (err) {}
+        histArr.sort(function(a, b) { return a[0] - b[0]; });
+
+        var payload = {
+          version: 1,
+          exportedAt: Math.floor(Date.now() / 1000),
+          settings: readLiveSettings()
+        };
+
+        var cachedWs = clayConfig.meta.userData && clayConfig.meta.userData.watchState;
+        if (cachedWs && typeof cachedWs === 'object') {
+          payload.watchState = cachedWs;
+        }
+
+        payload.history = histArr;
+        return JSON.stringify(payload, null, 2);
+      }
+
+      function showCopyBox(jsonText) {
+        if (exportBoxEl && exportAreaEl) {
+          exportAreaEl.value = jsonText;
+          exportBoxEl.style.display = 'block';
+          exportAreaEl.focus();
+          exportAreaEl.select();
+          try { exportAreaEl.setSelectionRange(0, jsonText.length); } catch (err) {}
+        }
+      }
+
+      function validateBackupJson(rawText) {
+        var trimmed = (rawText || '').trim();
+        if (!trimmed || trimmed.charAt(0) !== '{') {
+          return { ok: false, error: 'Invalid file format. Only Pebble Pushups JSON backup files (.json) are supported.' };
+        }
+        var obj;
+        try {
+          obj = JSON.parse(trimmed);
+        } catch (err) {
+          return { ok: false, error: 'Malformed JSON file: ' + err.message };
+        }
+        if (!obj || typeof obj !== 'object' || Array.isArray(obj)) {
+          return { ok: false, error: 'Invalid backup: root JSON value must be an object.' };
+        }
+        if (obj.version !== 1) {
+          return { ok: false, error: 'Unsupported backup version (expected version 1).' };
+        }
+        if (!Array.isArray(obj.history)) {
+          return { ok: false, error: 'Invalid backup: missing "history" array.' };
+        }
+
+        var compactHistory = [];
+        for (var i = 0; i < obj.history.length; i++) {
+          var item = obj.history[i];
+          var time, count;
+          if (Array.isArray(item) && item.length === 2) {
+            time = item[0];
+            count = item[1];
+          } else if (item && typeof item === 'object' && !Array.isArray(item)) {
+            time = item.time;
+            count = item.count;
+          } else {
+            return { ok: false, error: 'Invalid history entry at index ' + i + '.' };
+          }
+          if (!isStrictInt(time) || time <= 0 || !isStrictInt(count) || count <= 0 || count > 10000) {
+            return { ok: false, error: 'Invalid timestamp or pushup count at history index ' + i + '.' };
+          }
+          compactHistory.push([time, count]);
+        }
+        compactHistory.sort(function(a, b) { return a[0] - b[0]; });
+
+        var norm = {
+          version: 1,
+          exportedAt: (isStrictInt(obj.exportedAt) && obj.exportedAt > 0) ? obj.exportedAt : Math.floor(Date.now() / 1000),
+          history: compactHistory
+        };
+
+        var hasSettings = false;
+        if (obj.settings !== undefined && obj.settings !== null) {
+          if (typeof obj.settings !== 'object' || Array.isArray(obj.settings)) {
+            return { ok: false, error: 'Invalid backup: "settings" must be an object.' };
+          }
+          norm.settings = obj.settings;
+          hasSettings = true;
+        }
+
+        var hasWatchState = false;
+        if (obj.watchState !== undefined && obj.watchState !== null) {
+          if (typeof obj.watchState !== 'object' || Array.isArray(obj.watchState)) {
+            return { ok: false, error: 'Invalid backup: "watchState" must be an object.' };
+          }
+          norm.watchState = obj.watchState;
+          hasWatchState = true;
+        }
+
+        return {
+          ok: true,
+          backup: norm,
+          count: compactHistory.length,
+          hasSettings: hasSettings,
+          hasWatchState: hasWatchState
+        };
+      }
+
+      if (exportBtnJson) {
+        exportBtnJson.addEventListener('click', function(ev) {
+          ev.preventDefault();
+          var jsonStr = buildCurrentBackupJson();
+          var now = new Date();
+          var pad = function(n) { return (n < 10 ? '0' : '') + n; };
+          var filename = 'pushups-backup-' + now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + '.json';
+          try {
+            var blob = new Blob([jsonStr], { type: 'application/json;charset=utf-8;' });
+            var url = URL.createObjectURL(blob);
+            var a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            setTimeout(function() {
+              try { URL.revokeObjectURL(url); } catch (e2) {}
+            }, 1000);
+            setStatus(exportStatusEl, 'Download started: ' + filename + '. If your WebView blocks file downloads, tap "Copy JSON".', 'info');
+          } catch (err) {
+            setStatus(exportStatusEl, 'Download not supported in this WebView. Use the text box below to copy your JSON backup.', 'error');
+            showCopyBox(jsonStr);
+          }
+        });
+      }
+
+      if (copyBtnJson) {
+        copyBtnJson.addEventListener('click', function(ev) {
+          ev.preventDefault();
+          var jsonStr = buildCurrentBackupJson();
+          showCopyBox(jsonStr);
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(jsonStr).then(function() {
+              setStatus(exportStatusEl, 'JSON backup copied to clipboard.', 'success');
+            }, function() {
+              setStatus(exportStatusEl, 'Select and copy the JSON backup text below.', 'info');
+            });
+          } else {
+            setStatus(exportStatusEl, 'Select and copy the JSON backup text below.', 'info');
+          }
+        });
+      }
+
+      if (closeExportBtn) {
+        closeExportBtn.addEventListener('click', function(ev) {
+          ev.preventDefault();
+          if (exportBoxEl) exportBoxEl.style.display = 'none';
+        });
+      }
+
+      if (selectFileBtn && fileInputEl) {
+        selectFileBtn.addEventListener('click', function(ev) {
+          ev.preventDefault();
+          fileInputEl.value = '';
+          fileInputEl.click();
+        });
+
+        fileInputEl.addEventListener('change', function(ev) {
+          var file = ev.target.files && ev.target.files[0];
+          pendingBackup = null;
+          if (applyRestoreBtn) {
+            applyRestoreBtn.disabled = true;
+            applyRestoreBtn.style.opacity = '0.5';
+          }
+          if (!file) return;
+
+          if (file.size > 2 * 1024 * 1024) {
+            setStatus(fileStatusEl, 'Error: File is too large (max. 2 MB allowed).', 'error');
+            fileInputEl.value = '';
+            return;
+          }
+
+          setStatus(fileStatusEl, 'Reading ' + file.name + '...', 'info');
+          var reader = new FileReader();
+          reader.onload = function(loadEvt) {
+            var res = validateBackupJson(loadEvt.target.result);
+            if (!res.ok) {
+              pendingBackup = null;
+              setStatus(fileStatusEl, 'Error: ' + res.error, 'error');
+              return;
+            }
+            pendingBackup = res.backup;
+            var parts = [res.count + ' session(s)'];
+            parts.push(res.hasSettings ? 'settings included' : 'no settings');
+            parts.push(res.hasWatchState ? 'watch state included' : 'no watch state');
+            setStatus(fileStatusEl, 'Valid backup: ' + file.name + ' (' + parts.join(', ') + ').', 'success');
+            if (applyRestoreBtn) {
+              applyRestoreBtn.disabled = false;
+              applyRestoreBtn.style.opacity = '1';
+            }
+          };
+          reader.onerror = function() {
+            pendingBackup = null;
+            setStatus(fileStatusEl, 'Error reading the selected file.', 'error');
+          };
+          reader.readAsText(file);
+        });
+      }
+
+      if (applyRestoreBtn) {
+        applyRestoreBtn.addEventListener('click', function(ev) {
+          ev.preventDefault();
+          if (!pendingBackup) return;
+          var mode = (restoreModeEl && restoreModeEl.value === 'replace') ? 'replace' : 'merge';
+          if (mode === 'replace') {
+            var confirmed = window.confirm(
+              'Replace all existing workout history, settings, and watch state with this backup? This cannot be undone.'
+            );
+            if (!confirmed) return;
+          }
+          var payload = {
+            __BACKUP_RESTORE__: true,
+            mode: mode,
+            backup: pendingBackup
+          };
+          var returnTo = window.returnTo || 'pebblejs://close#';
+          window.location.href = returnTo + encodeURIComponent(JSON.stringify(payload));
+        });
+      }
+    } catch (e) {
+      console.log("Error initializing backup/restore UI: " + e);
+    }
+
     if (!historyStr || historyStr === "[]") {
       var btn = document.getElementById('btn-export-csv');
       if (btn) btn.style.display = 'none';

@@ -1,7 +1,7 @@
 {
   "name": "pebble-pushup-reminder",
   "author": "Antigravity",
-  "version": "2.5",
+  "version": "2.6",
   "keywords": [
     "pebble-app"
   ],
@@ -10,7 +10,7 @@
     "pebble-clay": "^1.0.4"
   },
   "pebble": {
-    "versionLabel": "2.5",
+    "versionLabel": "2.6",
     "displayName": "Pushups",
     "uuid": "b91d2938-16e5-472d-88f5-d6023ab945a1",
     "sdkVersion": "3",
@@ -35,7 +35,9 @@
       "STRICT_MODE",
       "REQUEST_SYNC",
       "SYNC_OFFLINE_DATA",
-      "REMINDER_STYLE"
+      "REMINDER_STYLE",
+      "WATCH_STATE_SYNC",
+      "RESTORE_WATCH_STATE"
     ],
     "resources": {
       "media": [

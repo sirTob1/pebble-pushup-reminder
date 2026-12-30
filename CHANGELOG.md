@@ -2,6 +2,15 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.6] - 2026-12-30
+
+### Added
+- **Full JSON Backup & File-Based Restore (US-31):** Added a dedicated **Backup & Restore (JSON)** section in the smartphone settings alongside the existing CSV export.
+  - **Export:** Download a compact, versioned `pushups-backup-YYYY-MM-DD.json` file containing app settings, complete workout history (`[timestamp, count]`), and cached adaptive watch state (with a **Copy JSON** fallback textarea for WebViews that block downloads).
+  - **File-Based Restore:** Select a `.json` backup file directly via file picker (`<input type="file">` + `FileReader`, max. 2 MB), always accessible even when local history is empty after a reinstall. Strictly validates JSON backups (version 1) and shows a preview summary or clear error message before restoring.
+  - **Merge & Replace Modes:** Choose **Merge** (combines workout history with deduplication, keeps current settings and adaptive goal, and raises today's watch count only if higher) or **Replace** (overwrites history, settings, and adaptive watch state after explicit confirmation).
+- **Two-Way Watch State Sync (US-31):** Added `WATCH_STATE_SYNC` (`10012`) and `RESTORE_WATCH_STATE` (`10013`) AppMessages (and increased `app_message_open` buffers to `512`/`256`). Restores performed while the watch is disconnected are queued in `pending_watch_restore` and applied automatically on next connection before `REQUEST_SYNC` runs.
+
 ## [2.5] - 2026-12-30
 
 ### Added

@@ -1,25 +1,11 @@
 var Clay = require('pebble-clay');
 var clayConfig = require('./config');
 var customClay = require('./custom-clay');
+var backupUtils = require('./backup-utils');
 var clay = new Clay(clayConfig, customClay, { autoHandleEvents: false });
 
-function clampInt(val, min, max, fallback) {
-  var num = typeof val === 'number' ? Math.round(val) : parseInt(val, 10);
-  if (isNaN(num)) {
-    return fallback;
-  }
-  if (num < min) return min;
-  if (num > max) return max;
-  return num;
-}
-
-function snapToStep(val, step, min, max, fallback) {
-  var num = clampInt(val, min, max, fallback);
-  var snapped = Math.round((num - min) / step) * step + min;
-  if (snapped < min) return min;
-  if (snapped > max) return max;
-  return snapped;
-}
+var clampInt = backupUtils.clampInt;
+var snapToStep = backupUtils.snapToStep;
 
 function migrateSavedClaySettings() {
   var raw = localStorage.getItem("clay-settings");
@@ -55,12 +41,117 @@ function migrateSavedClaySettings() {
   } catch (err) {}
 }
 
+function loadStoredHistory() {
+  try {
+    var parsed = JSON.parse(localStorage.getItem("pushup_history") || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function loadCachedWatchState() {
+  try {
+    var raw = localStorage.getItem("watch_state");
+    if (!raw) return null;
+    var parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object') ? parsed : null;
+  } catch (err) {
+    return null;
+  }
+}
+
+function saveClaySettingsFromSanitized(sanitized) {
+  var stored = {
+    LANGUAGE: String(sanitized.LANGUAGE),
+    REMINDER_STYLE: String(sanitized.REMINDER_STYLE),
+    DAILY_GOAL: String(sanitized.DAILY_GOAL),
+    REMINDER_INTERVAL: String(sanitized.REMINDER_INTERVAL),
+    ACTIVE_START_HOUR: String(sanitized.ACTIVE_START_HOUR),
+    ACTIVE_END_HOUR: String(sanitized.ACTIVE_END_HOUR),
+    AUTO_DISMISS_DURATION: String(sanitized.AUTO_DISMISS_DURATION),
+    STRICT_MODE: !!sanitized.STRICT_MODE
+  };
+  localStorage.setItem("clay-settings", JSON.stringify(stored));
+  return stored;
+}
+
+function buildWatchSettingsMessage(sanitized) {
+  return {
+    LANGUAGE: sanitized.LANGUAGE,
+    DAILY_GOAL: sanitized.DAILY_GOAL,
+    REMINDER_INTERVAL: sanitized.REMINDER_INTERVAL,
+    ACTIVE_START_HOUR: sanitized.ACTIVE_START_HOUR,
+    ACTIVE_END_HOUR: sanitized.ACTIVE_END_HOUR,
+    AUTO_DISMISS_DURATION: sanitized.AUTO_DISMISS_DURATION,
+    STRICT_MODE: sanitized.STRICT_MODE ? 1 : 0,
+    REMINDER_STYLE: sanitized.REMINDER_STYLE
+  };
+}
+
+function sendPendingRestoreToWatch(onDone) {
+  var raw = localStorage.getItem("pending_watch_restore");
+  if (!raw) {
+    if (onDone) onDone(true);
+    return;
+  }
+
+  var pending;
+  try {
+    pending = JSON.parse(raw);
+  } catch (err) {
+    localStorage.removeItem("pending_watch_restore");
+    if (onDone) onDone(true);
+    return;
+  }
+
+  if (!pending || !Array.isArray(pending.restoreBytes)) {
+    localStorage.removeItem("pending_watch_restore");
+    if (onDone) onDone(true);
+    return;
+  }
+
+  function sendStateBlob() {
+    var statePayload = prepareMessage({ RESTORE_WATCH_STATE: pending.restoreBytes });
+    Pebble.sendAppMessage(statePayload, function() {
+      localStorage.removeItem("pending_watch_restore");
+      console.log("Pushups JS: Pending watch restore applied (" + pending.mode + ").");
+      if (onDone) onDone(true);
+    }, function(err) {
+      console.log("Pushups JS: Failed to apply pending watch restore: " + JSON.stringify(err));
+      if (onDone) onDone(false);
+    });
+  }
+
+  if (pending.mode === 'replace' && pending.settingsMsg) {
+    var settingsPayload = prepareMessage(pending.settingsMsg);
+    Pebble.sendAppMessage(settingsPayload, function() {
+      sendStateBlob();
+    }, function(err) {
+      console.log("Pushups JS: Failed to send restored settings: " + JSON.stringify(err));
+      if (onDone) onDone(false);
+    });
+  } else {
+    sendStateBlob();
+  }
+}
+
 // We must manually handle events to support the Gadgetbridge workarounds
 // but Clay still handles the UI generation.
 Pebble.addEventListener('showConfiguration', function(e) {
   migrateSavedClaySettings();
   var historyStr = localStorage.getItem("pushup_history") || "[]";
-  clay.meta.userData = { historyStr: historyStr };
+  var savedSettingsRaw = {};
+  try {
+    savedSettingsRaw = JSON.parse(localStorage.getItem("clay-settings") || "{}");
+  } catch (err) {}
+  var effectiveSettings = backupUtils.sanitizeSettings(savedSettingsRaw);
+  var cachedWatchState = loadCachedWatchState();
+  clay.meta.userData = {
+    historyStr: historyStr,
+    settings: effectiveSettings,
+    watchState: cachedWatchState
+  };
   Pebble.openURL(clay.generateUrl());
 });
 
@@ -71,10 +162,90 @@ function unwrapClayValue(entry) {
   return entry;
 }
 
+function handleBackupRestorePayload(payload) {
+  var mode = payload.mode === 'replace' ? 'replace' : 'merge';
+  var validated = backupUtils.validateAndNormalizeBackup(payload.backup);
+  if (!validated.ok) {
+    console.log("Pushups JS: Rejected invalid backup restore: " + validated.error);
+    return;
+  }
+
+  var backup = validated.backup;
+  var nowSec = Math.floor(Date.now() / 1000);
+  var todayYday = backupUtils.getTmYday(nowSec);
+
+  if (mode === 'merge') {
+    var existing = loadStoredHistory();
+    var mergeResult = backupUtils.mergeHistories(existing, backup.history);
+    localStorage.setItem("pushup_history", JSON.stringify(mergeResult.merged));
+    console.log("Pushups JS: Merged backup (+" + mergeResult.addedCount + " new, " + mergeResult.duplicateCount + " duplicates).");
+
+    var mergedTodayTotal = backupUtils.getTodayTotalFromHistory(mergeResult.merged, nowSec);
+    var mergeBytes = backupUtils.encodeRestoreWatchState(0, mergedTodayTotal, todayYday, null, 30);
+    localStorage.setItem("pending_watch_restore", JSON.stringify({
+      mode: 'merge',
+      restoreBytes: mergeBytes
+    }));
+    sendPendingRestoreToWatch();
+    return;
+  }
+
+  // Replace mode: overwrite history, settings, and watch state
+  localStorage.setItem("pushup_history", JSON.stringify(backup.history));
+
+  var currentRawSettings = {};
+  try {
+    currentRawSettings = JSON.parse(localStorage.getItem("clay-settings") || "{}");
+  } catch (err) {}
+  var effectiveSettings = backup.settings
+    ? backupUtils.sanitizeSettings(backup.settings)
+    : backupUtils.sanitizeSettings(currentRawSettings);
+  saveClaySettingsFromSanitized(effectiveSettings);
+
+  var ws = backup.watchState
+    ? backupUtils.sanitizeWatchState(backup.watchState, effectiveSettings.DAILY_GOAL)
+    : backupUtils.buildWatchStateFromHistory(backup.history, effectiveSettings, nowSec);
+
+  var historyTodayTotal = backupUtils.getTodayTotalFromHistory(backup.history, nowSec);
+  var restoredTodayCount = (ws.lastDateYday === todayYday)
+    ? Math.max(ws.dailyCount, historyTodayTotal)
+    : historyTodayTotal;
+  ws.dailyCount = restoredTodayCount;
+  ws.lastDateYday = todayYday;
+  localStorage.setItem("watch_state", JSON.stringify(ws));
+
+  var replaceBytes = backupUtils.encodeRestoreWatchState(
+    1,
+    restoredTodayCount,
+    todayYday,
+    ws,
+    effectiveSettings.DAILY_GOAL
+  );
+  localStorage.setItem("pending_watch_restore", JSON.stringify({
+    mode: 'replace',
+    settingsMsg: backup.settings ? buildWatchSettingsMessage(effectiveSettings) : null,
+    restoreBytes: replaceBytes
+  }));
+  console.log("Pushups JS: Prepared Replace backup restore (" + backup.history.length + " sessions).");
+  sendPendingRestoreToWatch();
+}
+
 Pebble.addEventListener('webviewclosed', function(e) {
   if (e && !e.response) {
     return;
   }
+
+  // Intercept full JSON backup restore payload before standard Clay settings parsing
+  try {
+    var decodedResponse = decodeURIComponent(e.response);
+    if (decodedResponse && decodedResponse.charAt(0) === '{') {
+      var parsedResponse = JSON.parse(decodedResponse);
+      if (parsedResponse && parsedResponse.__BACKUP_RESTORE__ === true) {
+        handleBackupRestorePayload(parsedResponse);
+        return;
+      }
+    }
+  } catch (err) {}
 
   // Pass convert=false so Clay returns named keys (e.g. "DAILY_GOAL") instead of
   // numeric messageKey strings ("10001"), ensuring every field is properly parsed as an integer.
@@ -165,7 +336,9 @@ var myMessageKeys = {
   "STRICT_MODE": 10008,
   "REQUEST_SYNC": 10009,
   "SYNC_OFFLINE_DATA": 10010,
-  "REMINDER_STYLE": 10011
+  "REMINDER_STYLE": 10011,
+  "WATCH_STATE_SYNC": 10012,
+  "RESTORE_WATCH_STATE": 10013
 };
 
 // Helper to duplicate payload keys (both string and integer) for Gadgetbridge and other runtimes
@@ -189,16 +362,22 @@ function prepareMessage(msg) {
 // Ready event
 Pebble.addEventListener("ready", function(e) {
   console.log("Pushups JS: Ready!");
-  var syncPayload = {"REQUEST_SYNC": 1};
-  try {
-    var savedSettings = JSON.parse(localStorage.getItem("clay-settings") || "{}");
-    if (typeof savedSettings.STRICT_MODE === "boolean") {
-      syncPayload.STRICT_MODE = savedSettings.STRICT_MODE ? 1 : 0;
+  sendPendingRestoreToWatch(function(ok) {
+    if (!ok) {
+      console.log("Pushups JS: Skipping REQUEST_SYNC while pending restore remains queued.");
+      return;
     }
-  } catch (err) {}
-  var msg = prepareMessage(syncPayload);
-  Pebble.sendAppMessage(msg, function() {
-    console.log("Pushups JS: Requested offline sync.");
+    var syncPayload = {"REQUEST_SYNC": 1};
+    try {
+      var savedSettings = JSON.parse(localStorage.getItem("clay-settings") || "{}");
+      if (typeof savedSettings.STRICT_MODE === "boolean") {
+        syncPayload.STRICT_MODE = savedSettings.STRICT_MODE ? 1 : 0;
+      }
+    } catch (err) {}
+    var msg = prepareMessage(syncPayload);
+    Pebble.sendAppMessage(msg, function() {
+      console.log("Pushups JS: Requested offline sync.");
+    });
   });
 });
 
@@ -210,6 +389,15 @@ Pebble.addEventListener("appmessage", function(e) {
   var logPushups = dict.LOG_PUSHUPS !== undefined ? dict.LOG_PUSHUPS : dict["10005"];
   var logTimestamp = dict.LOG_TIMESTAMP !== undefined ? dict.LOG_TIMESTAMP : dict["10006"];
   var syncData = dict.SYNC_OFFLINE_DATA !== undefined ? dict.SYNC_OFFLINE_DATA : dict["10010"];
+  var watchStateSync = dict.WATCH_STATE_SYNC !== undefined ? dict.WATCH_STATE_SYNC : dict["10012"];
+
+  if (watchStateSync !== undefined) {
+    var decodedState = backupUtils.decodeWatchStateSync(watchStateSync);
+    if (decodedState) {
+      localStorage.setItem("watch_state", JSON.stringify(decodedState.watchState));
+      console.log("Pushups JS: Cached watch state snapshot (" + decodedState.watchState.history14.length + " days).");
+    }
+  }
 
   if (logPushups !== undefined && logTimestamp !== undefined) {
     var history = [];
