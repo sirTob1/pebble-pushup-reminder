@@ -11,6 +11,7 @@ All notable changes to this project will be documented in this file.
 - **Quote-Focused Reminder & Post-Log Feedback UI (US-28):** Active quote modes display compact progress in the header and center the wrapped quote across `basalt`, `chalk`, and `emery`. Logging pushups via Quick Log displays a brief style-matching confirmation quote (partial progress vs. goal reached) that auto-closes after 3 seconds or on any button press.
 
 ### Changed
+- **Scroll-Safe Smartphone Settings (US-29):** Replaced all five configuration sliders (`Minimum Goal`, `Reminder Interval`, `Active Start/End Hour`, `Auto-Dismiss Duration`) in the `pebble-clay` settings page with scroll-safe native dropdowns and a validated numeric input field (`5–500`), preventing accidental value changes while scrolling (with seamless migration of existing saved settings and `start < end` hour validation).
 - **Consistent Minimum Goal Range (US-27):** Aligned the minimum selectable daily goal to `5` pushups (in steps of 5 up to 500) across both the watch settings picker and the smartphone configuration page.
 - **Repository & Documentation Cleanup (US-27):** Removed obsolete temporary files and one-off scripts from the project root, moved asset generator scripts to `scripts/`, untracked `.lock-waf_linux2_build`, and updated `README.md` and `coding_guidelines.md` to match the current feature set and `<major>.<minor>` Pebble versioning convention.
 

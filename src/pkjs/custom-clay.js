@@ -5,6 +5,60 @@ module.exports = function(minified) {
   var HTML = minified.HTML;
 
   clayConfig.on(clayConfig.EVENTS.AFTER_BUILD, function() {
+    // Scroll-safe input validation (runs regardless of whether history exists)
+    try {
+      var dailyGoalItem = clayConfig.getItemByMessageKey('DAILY_GOAL');
+      if (dailyGoalItem) {
+        dailyGoalItem.on('change', function() {
+          var rawVal = parseInt(dailyGoalItem.get(), 10);
+          var clamped = isNaN(rawVal) ? 30 : rawVal;
+          if (clamped < 5) clamped = 5;
+          if (clamped > 500) clamped = 500;
+          var targetStr = String(clamped);
+          if (String(dailyGoalItem.get()) !== targetStr) {
+            dailyGoalItem.set(targetStr);
+          }
+        });
+      }
+
+      var startHourItem = clayConfig.getItemByMessageKey('ACTIVE_START_HOUR');
+      var endHourItem = clayConfig.getItemByMessageKey('ACTIVE_END_HOUR');
+      if (startHourItem && endHourItem) {
+        startHourItem.on('change', function() {
+          var startVal = parseInt(startHourItem.get(), 10);
+          var endVal = parseInt(endHourItem.get(), 10);
+          if (!isNaN(startVal) && !isNaN(endVal) && startVal >= endVal) {
+            if (startVal < 23) {
+              var nextEnd = String(startVal + 1);
+              if (String(endHourItem.get()) !== nextEnd) {
+                endHourItem.set(nextEnd);
+              }
+            } else {
+              if (String(startHourItem.get()) !== '22') startHourItem.set('22');
+              if (String(endHourItem.get()) !== '23') endHourItem.set('23');
+            }
+          }
+        });
+        endHourItem.on('change', function() {
+          var startVal = parseInt(startHourItem.get(), 10);
+          var endVal = parseInt(endHourItem.get(), 10);
+          if (!isNaN(startVal) && !isNaN(endVal) && endVal <= startVal) {
+            if (endVal > 0) {
+              var nextStart = String(endVal - 1);
+              if (String(startHourItem.get()) !== nextStart) {
+                startHourItem.set(nextStart);
+              }
+            } else {
+              if (String(startHourItem.get()) !== '0') startHourItem.set('0');
+              if (String(endHourItem.get()) !== '1') endHourItem.set('1');
+            }
+          }
+        });
+      }
+    } catch (e) {
+      console.log("Error initializing settings validation: " + e);
+    }
+
     var historyStr = clayConfig.meta.userData && clayConfig.meta.userData.historyStr;
     if (!historyStr) historyStr = localStorage.getItem("pushup_history");
 
