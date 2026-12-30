@@ -2,7 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.5] - 2026-10-27
+## [2.5] - 2026-12-30
+
+### Added
+- **Context-Aware Reminder Quotes (US-28):** Added an opt-in **Reminder Style** (`Erinnerungs-Stil`) setting with three modes: **Classic** (default, unchanged), **Motivator**, and **Passive-Aggressive** (Duolingo-style), configurable both on the smartphone (Clay) and directly in the watch Settings menu without phone reconnects overwriting watch-side changes.
+- **Curated Bilingual Quote Sets & Flash Storage (US-28):** Bundled 440 offline UTF-8 quotes (220 DE + 220 EN; 110 per active style) as raw Pebble Flash resources (`QUOTES_DE`, `QUOTES_EN`) generated and validated via `scripts/generate_quotes.js`, loaded one quote at a time with minimal RAM usage and persistent non-repeating shuffle rotation.
+- **Context & Escalation Engine (US-28):** Reminders adapt to daily progress (`start`, `in_progress`, `final_stretch` with remaining count), evening streak warnings (within 2 hours of `ACTIVE_END_HOUR` for streaks ≥ 2), and a daily ignore/snooze escalation counter that resets on day rollover or successful logging.
+- **Quote-Focused Reminder & Post-Log Feedback UI (US-28):** Active quote modes display compact progress in the header and center the wrapped quote across `basalt`, `chalk`, and `emery`. Logging pushups via Quick Log displays a brief style-matching confirmation quote (partial progress vs. goal reached) that auto-closes after 3 seconds or on any button press.
 
 ### Changed
 - **Consistent Minimum Goal Range (US-27):** Aligned the minimum selectable daily goal to `5` pushups (in steps of 5 up to 500) across both the watch settings picker and the smartphone configuration page.
