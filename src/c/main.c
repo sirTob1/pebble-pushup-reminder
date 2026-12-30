@@ -564,6 +564,8 @@ static void send_pushup_log(uint16_t count) {
 }
 
 static void send_offline_sync_data(void) {
+  check_and_reset_daily_count();
+
   DictionaryIterator *iter;
   if (app_message_outbox_begin(&iter) == APP_MSG_OK) {
     uint8_t count = s_history_count + 1;
@@ -584,6 +586,45 @@ static void send_offline_sync_data(void) {
     data[offset++] = (s_last_date_yday >> 8) & 0xFF;
 
     dict_write_data(iter, MESSAGE_KEY_SYNC_OFFLINE_DATA, data, offset);
+
+    // Compact watch state snapshot for full JSON backups (max 20 + 14*7 = 118 bytes)
+    uint8_t hist_n = (s_history_count > HISTORY_SIZE) ? HISTORY_SIZE : s_history_count;
+    uint8_t state_buf[20 + HISTORY_SIZE * 7];
+    uint8_t clamped_dismiss = (uint8_t)(s_auto_dismiss_duration < 0 ? 0 :
+                                        (s_auto_dismiss_duration > 120 ? 120 : s_auto_dismiss_duration));
+    uint16_t yday_bits = (uint16_t)(int16_t)s_last_date_yday;
+    int s_off = 0;
+    state_buf[s_off++] = 1; // schema version
+    state_buf[s_off++] = (uint8_t)s_language;
+    state_buf[s_off++] = s_daily_goal & 0xFF;
+    state_buf[s_off++] = (s_daily_goal >> 8) & 0xFF;
+    state_buf[s_off++] = s_reminder_interval & 0xFF;
+    state_buf[s_off++] = (s_reminder_interval >> 8) & 0xFF;
+    state_buf[s_off++] = s_active_start_hour;
+    state_buf[s_off++] = s_active_end_hour;
+    state_buf[s_off++] = clamped_dismiss;
+    state_buf[s_off++] = s_strict_mode ? 1 : 0;
+    state_buf[s_off++] = (uint8_t)s_reminder_style;
+    state_buf[s_off++] = s_daily_count & 0xFF;
+    state_buf[s_off++] = (s_daily_count >> 8) & 0xFF;
+    state_buf[s_off++] = yday_bits & 0xFF;
+    state_buf[s_off++] = (yday_bits >> 8) & 0xFF;
+    state_buf[s_off++] = s_effective_daily_goal & 0xFF;
+    state_buf[s_off++] = (s_effective_daily_goal >> 8) & 0xFF;
+    state_buf[s_off++] = (uint8_t)s_today_day_type;
+    state_buf[s_off++] = s_consecutive_train_days;
+    state_buf[s_off++] = hist_n;
+    for (int i = 0; i < hist_n; i++) {
+      state_buf[s_off++] = s_history[i].target & 0xFF;
+      state_buf[s_off++] = (s_history[i].target >> 8) & 0xFF;
+      state_buf[s_off++] = s_history[i].achieved & 0xFF;
+      state_buf[s_off++] = (s_history[i].achieved >> 8) & 0xFF;
+      state_buf[s_off++] = s_history[i].day_type;
+      state_buf[s_off++] = s_history[i].yday & 0xFF;
+      state_buf[s_off++] = (s_history[i].yday >> 8) & 0xFF;
+    }
+
+    dict_write_data(iter, MESSAGE_KEY_WATCH_STATE_SYNC, state_buf, s_off);
     app_message_outbox_send();
   }
 }
@@ -1988,6 +2029,109 @@ static int tuple_to_int(const Tuple *t, int fallback) {
   return fallback;
 }
 
+static void handle_restore_watch_state(const Tuple *restore_t) {
+  if (!restore_t || restore_t->type != TUPLE_BYTE_ARRAY || restore_t->length < 6) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "Pushups: Invalid RESTORE_WATCH_STATE payload.");
+    return;
+  }
+
+  const uint8_t *buf = restore_t->value->data;
+  if (buf[0] != 1) {
+    APP_LOG(APP_LOG_LEVEL_ERROR, "Pushups: Unsupported restore schema version: %d", buf[0]);
+    return;
+  }
+
+  uint8_t mode = buf[1]; // 0 = Merge, 1 = Replace
+  uint16_t restored_daily_count = (uint16_t)(buf[2] | (buf[3] << 8));
+  if (restored_daily_count > 10000) restored_daily_count = 10000;
+  int16_t restored_yday = (int16_t)(buf[4] | (buf[5] << 8));
+
+  time_t now = time(NULL);
+  struct tm *t = localtime(&now);
+  int today_yday = t->tm_yday;
+
+  if (mode == 0) {
+    // Merge mode: keep settings & adaptive state untouched; only raise today's count if higher
+    check_and_reset_daily_count();
+    if (restored_yday == today_yday && restored_daily_count > s_daily_count) {
+      s_daily_count = restored_daily_count;
+      save_settings();
+      update_app_glance();
+      schedule_next_wakeup();
+      if (s_main_menu_layer) menu_layer_reload_data(s_main_menu_layer);
+      if (s_history_menu_layer) menu_layer_reload_data(s_history_menu_layer);
+      APP_LOG(APP_LOG_LEVEL_INFO, "Pushups: Merge restore updated today count to %d", s_daily_count);
+    }
+    return;
+  }
+
+  if (mode == 1) {
+    // Replace mode: overwrite adaptive state, 14-day history, and today's count
+    if (restore_t->length < 11) {
+      APP_LOG(APP_LOG_LEVEL_ERROR, "Pushups: Truncated Replace restore payload.");
+      return;
+    }
+
+    uint16_t eff_goal = (uint16_t)(buf[6] | (buf[7] << 8));
+    uint8_t day_type = buf[8];
+    if (day_type > DAY_TYPE_REST) day_type = DAY_TYPE_TRAINING_NORMAL;
+    uint8_t consec_days = buf[9];
+    if (consec_days > 100) consec_days = 100;
+    uint8_t hist_n = buf[10];
+    if (hist_n > HISTORY_SIZE) hist_n = HISTORY_SIZE;
+
+    if (restore_t->length < (uint16_t)(11 + hist_n * 7)) {
+      APP_LOG(APP_LOG_LEVEL_ERROR, "Pushups: Truncated Replace history data.");
+      return;
+    }
+
+    s_today_day_type = (DayType)day_type;
+    if (s_today_day_type == DAY_TYPE_REST) {
+      s_effective_daily_goal = 0;
+    } else {
+      if (eff_goal < s_daily_goal) eff_goal = s_daily_goal;
+      if (eff_goal > 2000) eff_goal = 2000;
+      s_effective_daily_goal = eff_goal;
+    }
+    s_consecutive_train_days = consec_days;
+
+    memset(s_history, 0, sizeof(s_history));
+    s_history_count = hist_n;
+    int off = 11;
+    for (int i = 0; i < hist_n; i++) {
+      uint16_t target = (uint16_t)(buf[off] | (buf[off + 1] << 8));
+      uint16_t achieved = (uint16_t)(buf[off + 2] | (buf[off + 3] << 8));
+      uint8_t rec_type = buf[off + 4];
+      uint16_t rec_yday = (uint16_t)(buf[off + 5] | (buf[off + 6] << 8));
+      off += 7;
+
+      if (target > 2000) target = 2000;
+      if (achieved > 10000) achieved = 10000;
+      if (rec_type > DAY_TYPE_REST) rec_type = DAY_TYPE_TRAINING_NORMAL;
+      if (rec_yday > 365) rec_yday = 0;
+
+      s_history[i].target = target;
+      s_history[i].achieved = achieved;
+      s_history[i].day_type = rec_type;
+      s_history[i].yday = rec_yday;
+    }
+
+    s_last_date_yday = today_yday;
+    s_daily_count = (restored_yday == today_yday) ? restored_daily_count : 0;
+    s_daily_ignores = 0;
+    s_snooze_until = 0;
+
+    save_settings();
+    update_app_glance();
+    schedule_next_wakeup();
+    if (s_main_menu_layer) menu_layer_reload_data(s_main_menu_layer);
+    if (s_settings_menu_layer) menu_layer_reload_data(s_settings_menu_layer);
+    if (s_history_menu_layer) menu_layer_reload_data(s_history_menu_layer);
+    APP_LOG(APP_LOG_LEVEL_INFO, "Pushups: Replace restore applied (%d history days, today=%d, goal=%d).",
+            s_history_count, s_daily_count, s_effective_daily_goal);
+  }
+}
+
 static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   // Language
   Tuple *lang_t = dict_find(iter, MESSAGE_KEY_LANGUAGE);
@@ -2079,6 +2223,12 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
     if (s_settings_menu_layer) menu_layer_reload_data(s_settings_menu_layer);
   }
 
+  // Restore Watch State (must run after settings handlers and before REQUEST_SYNC)
+  Tuple *restore_t = dict_find(iter, MESSAGE_KEY_RESTORE_WATCH_STATE);
+  if (restore_t) {
+    handle_restore_watch_state(restore_t);
+  }
+
   // Sync Request
   Tuple *sync_req_t = dict_find(iter, MESSAGE_KEY_REQUEST_SYNC);
   if (sync_req_t) {
@@ -2111,7 +2261,7 @@ static void init(void) {
   app_message_register_inbox_received(inbox_received_handler);
   app_message_register_inbox_dropped(inbox_dropped_handler);
   app_message_register_outbox_failed(outbox_failed_handler);
-  app_message_open(256, 64);
+  app_message_open(512, 256);
 
   // Check if app was launched by a wakeup
   if (launch_reason() == APP_LAUNCH_WAKEUP) {
