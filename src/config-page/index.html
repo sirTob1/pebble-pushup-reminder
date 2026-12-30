@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="color-scheme" content="light dark">
+  <title>Pushups</title>
+  <style>/*__STYLES__*/</style>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js" async id="chartjs-cdn"></script>
+</head>
+<body>
+  <div class="page">
+    <header class="page-header">
+      <div class="header-title-group">
+        <span class="header-accent-dot" aria-hidden="true"></span>
+        <h1 id="page-title">Pushups Settings</h1>
+      </div>
+      <button type="button" class="btn-save" id="btn-save">Save</button>
+    </header>
+
+    <main class="page-content">
+      <!-- Section 1: General Settings -->
+      <section class="card" aria-labelledby="heading-general">
+        <h2 class="card-title" id="heading-general">General Settings</h2>
+        <div class="card-body">
+          <div class="form-row">
+            <label class="label-group" for="setting-language">
+              <span class="item-label" id="label-language">Language / Sprache</span>
+              <span class="item-desc" id="desc-language">Choose the language for watch and settings.</span>
+            </label>
+            <select class="control-select" id="setting-language">
+              <option value="0">Deutsch</option>
+              <option value="1">English</option>
+            </select>
+          </div>
+
+          <div class="form-row">
+            <label class="label-group" for="setting-daily-goal">
+              <span class="item-label" id="label-daily-goal">Minimum Goal</span>
+              <span class="item-desc" id="desc-daily-goal">The absolute minimum pushup target per day (5-500).</span>
+            </label>
+            <input
+              type="number"
+              class="control-input control-input-number"
+              id="setting-daily-goal"
+              min="5"
+              max="500"
+              step="1"
+              inputmode="numeric"
+              placeholder="30"
+            >
+          </div>
+
+          <label class="form-row form-row-toggle" for="setting-strict-mode">
+            <span class="label-group">
+              <span class="item-label" id="label-strict-mode">Strict Mode</span>
+              <span class="item-desc" id="desc-strict-mode">If enabled, your daily goal will never decrease automatically.</span>
+            </span>
+            <span class="toggle-control">
+              <input type="checkbox" id="setting-strict-mode" role="switch" class="toggle-checkbox">
+              <span class="toggle-track" aria-hidden="true">
+                <span class="toggle-thumb"></span>
+              </span>
+            </span>
+          </label>
+        </div>
+      </section>
+
+      <!-- Section 2: Reminders & Active Hours -->
+      <section class="card" aria-labelledby="heading-reminders">
+        <h2 class="card-title" id="heading-reminders">Reminders &amp; Active Hours</h2>
+        <div class="card-body">
+          <div class="form-row">
+            <label class="label-group" for="setting-reminder-interval">
+              <span class="item-label" id="label-reminder-interval">Reminder Interval</span>
+              <span class="item-desc" id="desc-reminder-interval">How often you want to be reminded.</span>
+            </label>
+            <select class="control-select" id="setting-reminder-interval"></select>
+          </div>
+
+          <div class="form-row">
+            <label class="label-group" for="setting-active-start-hour">
+              <span class="item-label" id="label-active-start-hour">Active Start Hour</span>
+              <span class="item-desc" id="desc-active-start-hour">When should the reminders start?</span>
+            </label>
+            <select class="control-select" id="setting-active-start-hour"></select>
+          </div>
+
+          <div class="form-row">
+            <label class="label-group" for="setting-active-end-hour">
+              <span class="item-label" id="label-active-end-hour">Active End Hour</span>
+              <span class="item-desc" id="desc-active-end-hour">When should the reminders stop?</span>
+            </label>
+            <select class="control-select" id="setting-active-end-hour"></select>
+          </div>
+
+          <div class="form-row">
+            <label class="label-group" for="setting-auto-dismiss">
+              <span class="item-label" id="label-auto-dismiss">Auto-Dismiss Duration</span>
+              <span class="item-desc" id="desc-auto-dismiss">How long until the reminder closes automatically?</span>
+            </label>
+            <select class="control-select" id="setting-auto-dismiss"></select>
+          </div>
+
+          <div class="form-row">
+            <label class="label-group" for="setting-reminder-style">
+              <span class="item-label" id="label-reminder-style">Reminder Style</span>
+              <span class="item-desc" id="desc-reminder-style">Choose Classic or enable context-aware Motivational / Passive-Aggressive quotes.</span>
+            </label>
+            <select class="control-select" id="setting-reminder-style">
+              <option value="0">Classic</option>
+              <option value="1">Motivator</option>
+              <option value="2">Passive-Aggressive</option>
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 3: History Dashboard -->
+      <section class="card" aria-labelledby="heading-dashboard">
+        <h2 class="card-title" id="heading-dashboard">History Dashboard</h2>
+        <div class="card-body card-body-padded">
+          <p class="empty-state" id="dashboard-empty">No history available yet.</p>
+
+          <div id="dashboard-body" class="hidden">
+            <div id="dashboard-main-view">
+              <div class="dashboard-controls">
+                <select class="control-select control-select-full" id="timeframe-select" aria-label="Timeframe">
+                  <option value="7">Last 7 Days</option>
+                  <option value="30">Last 30 Days</option>
+                  <option value="365">Last Year</option>
+                  <option value="all">All Time</option>
+                </select>
+                <select class="control-select control-select-full" id="view-select" aria-label="View">
+                  <option value="chart">Chart</option>
+                  <option value="table">Table</option>
+                </select>
+              </div>
+
+              <div id="chart-view" class="chart-container">
+                <canvas id="pushups-chart"></canvas>
+                <div id="chart-offline-fallback" class="offline-fallback hidden">
+                  <p id="chart-offline-text">Chart could not be loaded (offline or CDN blocked).</p>
+                  <button type="button" class="btn btn-secondary btn-sm" id="btn-switch-to-table">Show Table View</button>
+                </div>
+              </div>
+
+              <div id="table-view" class="table-container hidden">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th id="table-head-date">Date</th>
+                      <th class="col-num" id="table-head-count">Pushups</th>
+                    </tr>
+                  </thead>
+                  <tbody id="history-table-body"></tbody>
+                </table>
+              </div>
+
+              <p class="dashboard-summary" id="dashboard-summary"></p>
+
+              <button type="button" class="btn btn-secondary btn-block" id="btn-export-csv">Export CSV</button>
+            </div>
+
+            <div id="csv-export-box" class="export-box hidden">
+              <p class="export-label" id="csv-export-label">CSV Export (copy text below)</p>
+              <textarea id="csv-export-area" class="code-textarea" readonly></textarea>
+              <div id="csv-export-status" class="status-banner hidden"></div>
+              <div class="export-actions">
+                <button type="button" class="btn btn-primary btn-sm" id="btn-copy-csv">Copy CSV</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="btn-close-csv-export">Close</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Section 4: Backup & Restore (JSON) -->
+      <section class="card" aria-labelledby="heading-backup">
+        <h2 class="card-title" id="heading-backup">Backup &amp; Restore (JSON)</h2>
+        <div class="card-body card-body-padded">
+          <p class="section-desc" id="backup-desc">
+            Export a complete JSON backup (history, settings &amp; watch state) or restore from a saved .json file.
+          </p>
+
+          <div class="button-row">
+            <button type="button" class="btn btn-primary btn-flex" id="btn-export-json">Download Backup (.json)</button>
+            <button type="button" class="btn btn-secondary" id="btn-copy-json">Copy JSON</button>
+          </div>
+
+          <div id="json-export-status" class="status-banner hidden"></div>
+
+          <div id="json-export-box" class="export-box hidden">
+            <p class="export-label" id="json-export-label">JSON Backup (copy text below if downloads are blocked):</p>
+            <textarea id="json-export-area" class="code-textarea" readonly></textarea>
+            <div class="export-actions">
+              <button type="button" class="btn btn-secondary btn-sm" id="btn-close-json-export">Close</button>
+            </div>
+          </div>
+
+          <hr class="section-divider">
+
+          <input type="file" id="backup-file-input" accept=".json,application/json,text/plain" class="sr-only">
+          <button type="button" class="btn btn-secondary btn-block" id="btn-select-backup-file">Select JSON Backup File</button>
+
+          <div id="backup-file-status" class="status-banner hidden"></div>
+
+          <div class="restore-mode-group">
+            <label for="restore-mode-select" class="field-label" id="label-restore-mode">Restore Mode</label>
+            <select id="restore-mode-select" class="control-select control-select-full">
+              <option value="merge" id="option-restore-merge" selected>Merge (History only, keep settings)</option>
+              <option value="replace" id="option-restore-replace">Replace (Overwrite all data &amp; settings)</option>
+            </select>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-block" id="btn-apply-restore" disabled>Restore Selected Backup</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Styled Confirmation Modal for Replace Restore -->
+  <div id="confirm-modal" class="modal-overlay hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title" aria-describedby="modal-desc" aria-hidden="true">
+    <div class="modal-dialog">
+      <h3 class="modal-title" id="modal-title">Replace All Data?</h3>
+      <p class="modal-desc" id="modal-desc">
+        Replace all existing workout history, settings, and watch state with this backup? This cannot be undone.
+      </p>
+      <div class="modal-actions">
+        <button type="button" class="btn btn-secondary" id="btn-modal-cancel">Cancel</button>
+        <button type="button" class="btn btn-danger" id="btn-modal-confirm">Replace Data</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    window.__PUSHUPS_DATA__ = __INITIAL_DATA__;
+  </script>
+  <script>/*__BACKUP_UTILS__*/</script>
+  <script>/*__APP_JS__*/</script>
+</body>
+</html>

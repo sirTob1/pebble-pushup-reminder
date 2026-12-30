@@ -6,9 +6,10 @@
     "pebble-app"
   ],
   "private": true,
-  "dependencies": {
-    "pebble-clay": "^1.0.4"
+  "scripts": {
+    "build:config": "node scripts/build_config_page.js"
   },
+  "dependencies": {},
   "pebble": {
     "versionLabel": "2.6",
     "displayName": "Pushups",

@@ -11,6 +11,13 @@ All notable changes to this project will be documented in this file.
   - **Merge & Replace Modes:** Choose **Merge** (combines workout history with deduplication, keeps current settings and adaptive goal, and raises today's watch count only if higher) or **Replace** (overwrites history, settings, and adaptive watch state after explicit confirmation).
 - **Two-Way Watch State Sync (US-31):** Added `WATCH_STATE_SYNC` (`10012`) and `RESTORE_WATCH_STATE` (`10013`) AppMessages (and increased `app_message_open` buffers to `512`/`256`). Restores performed while the watch is disconnected are queued in `pending_watch_restore` and applied automatically on next connection before `REQUEST_SYNC` runs.
 
+### Changed
+- **Modern Custom Offline Settings Page (US-32):** Replaced `pebble-clay` (`config.js` / `custom-clay.js`) with a self-contained, framework-free offline configuration page (`src/config-page/` bundled via `scripts/build_config_page.js` into `src/pkjs/config-page.generated.js`).
+  - **Modern Visual Design:** Card-based layout inspired by modern Pebble config pages (e.g. Halcyon) with automatic Light & Dark mode (`prefers-color-scheme`), sticky top header with persistent **Save** button, animated toggle switch for Strict Mode, and consistent `#FF5500` accent styling.
+  - **Full Dynamic Bilingual Support:** All headings, labels, descriptions, options, buttons, dashboard labels, status banners, and modal texts dynamically switch between German and English (while keeping `Language / Sprache` bilingual).
+  - **Cleaner Architecture:** Removed the legacy `data:text/html` `<iframe>` + `postMessage` workaround for Chart.js (with theme-aware colors and graceful offline fallback to Table view), reused `src/pkjs/backup-utils.js` directly without code duplication, and replaced `window.confirm()` for Replace-mode backup restore with a styled confirmation modal.
+  - **Zero Runtime Dependencies & Full Backwards Compatibility:** Removed `pebble-clay` from `package.json`, preserved `localStorage` keys (`clay-settings`, `pushup_history`, `watch_state`, `pending_watch_restore`) and Gadgetbridge dual-key AppMessages, and left all watch-side C code (`src/c/`) untouched.
+
 ## [2.5] - 2026-12-30
 
 ### Added

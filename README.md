@@ -12,7 +12,7 @@ Get stronger every day right from your wrist! **Pebble Pushups** is your ultimat
 - **Smartphone History Dashboard**: Dive into your workout history right inside the Pebble app settings on your phone! Switch between an interactive **Bar Chart** (powered by Chart.js) and a **Data Table** view across multiple timeframes (**Last 7 Days**, **Last 30 Days**, **Last Year**, **All Time**), and export your full history as **CSV** to the clipboard.
 - **Full JSON Backup & File-Based Restore**: Export a versioned `.json` backup file containing your complete workout history, smartphone settings, and adaptive watch state (including a **Copy JSON** fallback if a mobile WebView blocks downloads). Restore anytime—even on a fresh reinstall—by picking a `.json` file and choosing **Merge** (combine history only, keep current settings and adaptive goal) or **Replace** (full overwrite including syncing state back to the watch).
 - **Offline Sync**: Logged pushups while disconnected from your phone will automatically synchronize the next time you connect!
-- **Local-First & Bilingual**: Core watch tracking, reminders, and the `pebble-clay` settings UI work offline without any external account or cloud backend (only the optional Chart.js bar diagram loads via CDN when viewing the chart tab). Available in English and German.
+- **Local-First & Bilingual**: Core watch tracking, reminders, and the custom offline smartphone settings UI (with automatic Light/Dark mode and live DE/EN switching) work offline without any external account or cloud backend (only the optional Chart.js bar diagram loads via CDN when viewing the chart tab and falls back gracefully to the offline table view). Available in English and German.
 - **Native Watch Launcher Integration**: Includes a custom high-contrast menu icon in the Pebble app drawer across `basalt`, `chalk`, and `emery` smartwatches.
 
 ## 🛠️ Build Instructions
@@ -20,12 +20,16 @@ Since the official Pebble SDK is no longer actively maintained natively for mode
 
 1. Ensure you have [Docker](https://www.docker.com/) installed and running on your machine.
 2. Clone this repository and open a terminal in the project root folder.
-3. Run the build script inside the Pebble SDK container:
+3. *(Optional, after editing `src/config-page/` or `src/pkjs/backup-utils.js`)* Rebuild the single-file offline settings bundle:
+   ```bash
+   npm run build:config
+   ```
+4. Run the build script inside the Pebble SDK container:
    ```bash
    docker run --rm -v "%cd%:/app" -w /app rebble/pebble-sdk bash /app/docker_build.sh
    ```
    *(On macOS/Linux/PowerShell, replace `%cd%` with `$(pwd)` or `${PWD}`)*
-4. The compiled app will be generated at `build/app.pbw`.
+5. The compiled app will be generated at `build/app.pbw`.
 
 ## 📱 Installation (Sideloading)
 1. Transfer the compiled `.pbw` file from `build/` to your smartphone (e.g., via Google Drive, Dropbox, or local file transfer).
