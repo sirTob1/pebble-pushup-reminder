@@ -1,3 +1,48 @@
+function buildIntervalOptions() {
+  var options = [];
+  for (var m = 15; m <= 240; m += 15) {
+    var label = m + ' min';
+    if (m >= 60) {
+      var h = Math.floor(m / 60);
+      var rem = m % 60;
+      label += rem === 0 ? ' (' + h + ' h)' : ' (' + h + ' h ' + rem + ' m)';
+    }
+    options.push({
+      "label": label,
+      "value": String(m)
+    });
+  }
+  return options;
+}
+
+function buildHourOptions() {
+  var options = [];
+  for (var h = 0; h < 24; h++) {
+    var padded = (h < 10 ? '0' : '') + h + ':00';
+    options.push({
+      "label": padded,
+      "value": String(h)
+    });
+  }
+  return options;
+}
+
+function buildAutoDismissOptions() {
+  var options = [
+    {
+      "label": "Disabled / Aus (0 s)",
+      "value": "0"
+    }
+  ];
+  for (var s = 5; s <= 120; s += 5) {
+    options.push({
+      "label": s + ' s',
+      "value": String(s)
+    });
+  }
+  return options;
+}
+
 module.exports = [
   {
     "type": "heading",
@@ -16,25 +61,30 @@ module.exports = [
         "defaultValue": "0",
         "label": "Language / Sprache",
         "options": [
-          { 
-            "label": "Deutsch", 
-            "value": "0" 
+          {
+            "label": "Deutsch",
+            "value": "0"
           },
-          { 
-            "label": "English", 
-            "value": "1" 
+          {
+            "label": "English",
+            "value": "1"
           }
         ]
       },
       {
-        "type": "slider",
+        "type": "input",
         "messageKey": "DAILY_GOAL",
-        "defaultValue": 30,
+        "defaultValue": "30",
         "label": "Minimum Goal / Minimalziel",
-        "description": "The absolute minimum pushup target per day.",
-        "min": 5,
-        "max": 500,
-        "step": 5
+        "description": "The absolute minimum pushup target per day (5-500).",
+        "attributes": {
+          "type": "number",
+          "min": 5,
+          "max": 500,
+          "step": 1,
+          "inputmode": "numeric",
+          "placeholder": "30"
+        }
       },
       {
         "type": "toggle",
@@ -53,44 +103,36 @@ module.exports = [
         "defaultValue": "Reminders & Active Hours"
       },
       {
-        "type": "slider",
+        "type": "select",
         "messageKey": "REMINDER_INTERVAL",
-        "defaultValue": 60,
-        "label": "Reminder Interval (Minutes)",
+        "defaultValue": "60",
+        "label": "Reminder Interval",
         "description": "How often you want to be reminded.",
-        "min": 15,
-        "max": 240,
-        "step": 15
+        "options": buildIntervalOptions()
       },
       {
-        "type": "slider",
+        "type": "select",
         "messageKey": "ACTIVE_START_HOUR",
-        "defaultValue": 8,
+        "defaultValue": "8",
         "label": "Active Start Hour",
-        "description": "When should the reminders start? (0-23)",
-        "min": 0,
-        "max": 23,
-        "step": 1
+        "description": "When should the reminders start?",
+        "options": buildHourOptions()
       },
       {
-        "type": "slider",
+        "type": "select",
         "messageKey": "ACTIVE_END_HOUR",
-        "defaultValue": 20,
+        "defaultValue": "20",
         "label": "Active End Hour",
-        "description": "When should the reminders stop? (0-23)",
-        "min": 0,
-        "max": 23,
-        "step": 1
+        "description": "When should the reminders stop?",
+        "options": buildHourOptions()
       },
       {
-        "type": "slider",
+        "type": "select",
         "messageKey": "AUTO_DISMISS_DURATION",
-        "defaultValue": 20,
-        "label": "Auto-Dismiss Duration (Seconds)",
-        "description": "How long until the reminder closes automatically? (0 = Disabled)",
-        "min": 0,
-        "max": 120,
-        "step": 5
+        "defaultValue": "20",
+        "label": "Auto-Dismiss Duration",
+        "description": "How long until the reminder closes automatically?",
+        "options": buildAutoDismissOptions()
       },
       {
         "type": "select",

@@ -3,9 +3,62 @@ var clayConfig = require('./config');
 var customClay = require('./custom-clay');
 var clay = new Clay(clayConfig, customClay, { autoHandleEvents: false });
 
+function clampInt(val, min, max, fallback) {
+  var num = typeof val === 'number' ? Math.round(val) : parseInt(val, 10);
+  if (isNaN(num)) {
+    return fallback;
+  }
+  if (num < min) return min;
+  if (num > max) return max;
+  return num;
+}
+
+function snapToStep(val, step, min, max, fallback) {
+  var num = clampInt(val, min, max, fallback);
+  var snapped = Math.round((num - min) / step) * step + min;
+  if (snapped < min) return min;
+  if (snapped > max) return max;
+  return snapped;
+}
+
+function migrateSavedClaySettings() {
+  var raw = localStorage.getItem("clay-settings");
+  if (!raw) return;
+
+  try {
+    var saved = JSON.parse(raw);
+    if (!saved || typeof saved !== 'object') return;
+
+    if (saved.DAILY_GOAL !== undefined) {
+      saved.DAILY_GOAL = String(clampInt(saved.DAILY_GOAL, 5, 500, 30));
+    }
+    if (saved.REMINDER_INTERVAL !== undefined) {
+      saved.REMINDER_INTERVAL = String(snapToStep(saved.REMINDER_INTERVAL, 15, 15, 240, 60));
+    }
+    if (saved.ACTIVE_START_HOUR !== undefined) {
+      saved.ACTIVE_START_HOUR = String(clampInt(saved.ACTIVE_START_HOUR, 0, 23, 8));
+    }
+    if (saved.ACTIVE_END_HOUR !== undefined) {
+      saved.ACTIVE_END_HOUR = String(clampInt(saved.ACTIVE_END_HOUR, 0, 23, 20));
+    }
+    if (saved.AUTO_DISMISS_DURATION !== undefined) {
+      saved.AUTO_DISMISS_DURATION = String(snapToStep(saved.AUTO_DISMISS_DURATION, 5, 0, 120, 20));
+    }
+    if (saved.LANGUAGE !== undefined && typeof saved.LANGUAGE === 'number') {
+      saved.LANGUAGE = String(clampInt(saved.LANGUAGE, 0, 1, 0));
+    }
+    if (saved.REMINDER_STYLE !== undefined && typeof saved.REMINDER_STYLE === 'number') {
+      saved.REMINDER_STYLE = String(clampInt(saved.REMINDER_STYLE, 0, 2, 0));
+    }
+
+    localStorage.setItem("clay-settings", JSON.stringify(saved));
+  } catch (err) {}
+}
+
 // We must manually handle events to support the Gadgetbridge workarounds
 // but Clay still handles the UI generation.
 Pebble.addEventListener('showConfiguration', function(e) {
+  migrateSavedClaySettings();
   var historyStr = localStorage.getItem("pushup_history") || "[]";
   clay.meta.userData = { historyStr: historyStr };
   Pebble.openURL(clay.generateUrl());
@@ -18,19 +71,63 @@ Pebble.addEventListener('webviewclosed', function(e) {
 
   // Get the keys and values from each config item
   var dict = clay.getSettings(e.response);
-  
-  // We don't send the dict directly because we want the Gadgetbridge 
-  // integer keys workaround. We extract what clay parsed.
+
+  // Extract and validate settings before sending via the Gadgetbridge wrapper
   var msg = {};
   for (var key in dict) {
     if (dict.hasOwnProperty(key)) {
-       if ((key === 'LANGUAGE' || key === 'REMINDER_STYLE') && typeof dict[key] === 'string') {
-         msg[key] = parseInt(dict[key], 10);
-       } else {
-         msg[key] = dict[key];
-       }
+      if (key === 'LANGUAGE') {
+        msg[key] = clampInt(dict[key], 0, 1, 0);
+      } else if (key === 'REMINDER_STYLE') {
+        msg[key] = clampInt(dict[key], 0, 2, 0);
+      } else if (key === 'DAILY_GOAL') {
+        msg[key] = clampInt(dict[key], 5, 500, 30);
+      } else if (key === 'REMINDER_INTERVAL') {
+        msg[key] = snapToStep(dict[key], 15, 15, 240, 60);
+      } else if (key === 'ACTIVE_START_HOUR') {
+        msg[key] = clampInt(dict[key], 0, 23, 8);
+      } else if (key === 'ACTIVE_END_HOUR') {
+        msg[key] = clampInt(dict[key], 0, 23, 20);
+      } else if (key === 'AUTO_DISMISS_DURATION') {
+        msg[key] = snapToStep(dict[key], 5, 0, 120, 20);
+      } else {
+        msg[key] = dict[key];
+      }
     }
   }
+
+  // Enforce ACTIVE_START_HOUR < ACTIVE_END_HOUR
+  if (msg.ACTIVE_START_HOUR !== undefined && msg.ACTIVE_END_HOUR !== undefined) {
+    if (msg.ACTIVE_START_HOUR >= msg.ACTIVE_END_HOUR) {
+      if (msg.ACTIVE_START_HOUR < 23) {
+        msg.ACTIVE_END_HOUR = msg.ACTIVE_START_HOUR + 1;
+      } else {
+        msg.ACTIVE_START_HOUR = 22;
+        msg.ACTIVE_END_HOUR = 23;
+      }
+    }
+  }
+
+  // Persist sanitized values as strings for select/input controls on next open
+  try {
+    var stored = JSON.parse(localStorage.getItem("clay-settings") || "{}");
+    var stringKeys = [
+      'LANGUAGE',
+      'REMINDER_STYLE',
+      'DAILY_GOAL',
+      'REMINDER_INTERVAL',
+      'ACTIVE_START_HOUR',
+      'ACTIVE_END_HOUR',
+      'AUTO_DISMISS_DURATION'
+    ];
+    for (var s = 0; s < stringKeys.length; s++) {
+      var sk = stringKeys[s];
+      if (msg[sk] !== undefined) {
+        stored[sk] = String(msg[sk]);
+      }
+    }
+    localStorage.setItem("clay-settings", JSON.stringify(stored));
+  } catch (err) {}
 
   // Send settings to watch using the Gadgetbridge compatibility wrapper
   var prepared = prepareMessage(msg);
