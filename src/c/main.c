@@ -1,4 +1,5 @@
 #include <pebble.h>
+#include <stdlib.h>
 #include "quotes.h"
 
 // ============================================================================
@@ -231,6 +232,43 @@ static void load_settings(void) {
     s_daily_ignores = (uint8_t)ignores_val;
   }
   quotes_init(PERSIST_KEY_QUOTE_STATE);
+
+  // Self-heal any previously corrupted out-of-range persisted values (e.g. ASCII-parsed strings like 12339)
+  if (s_language != LANG_DE && s_language != LANG_EN) {
+    s_language = LANG_DE;
+    persist_write_int(PERSIST_KEY_LANGUAGE, s_language);
+  }
+  if (s_daily_goal < 5 || s_daily_goal > 500) {
+    s_daily_goal = DEFAULT_DAILY_GOAL;
+    persist_write_int(PERSIST_KEY_DAILY_GOAL, s_daily_goal);
+  }
+  if (s_today_day_type != DAY_TYPE_REST &&
+      (s_effective_daily_goal < s_daily_goal || s_effective_daily_goal > 2000)) {
+    s_effective_daily_goal = s_daily_goal;
+    persist_write_int(PERSIST_KEY_EFFECTIVE_GOAL, s_effective_daily_goal);
+  }
+  if (s_reminder_interval < 15 || s_reminder_interval > 240) {
+    s_reminder_interval = DEFAULT_REMINDER_INTERVAL;
+    persist_write_int(PERSIST_KEY_REMINDER_INTERVAL, s_reminder_interval);
+  }
+  if (s_active_start_hour > 23) {
+    s_active_start_hour = DEFAULT_ACTIVE_START_HOUR;
+    persist_write_int(PERSIST_KEY_ACTIVE_START_HOUR, s_active_start_hour);
+  }
+  if (s_active_end_hour > 23) {
+    s_active_end_hour = DEFAULT_ACTIVE_END_HOUR;
+    persist_write_int(PERSIST_KEY_ACTIVE_END_HOUR, s_active_end_hour);
+  }
+  if (s_active_start_hour >= s_active_end_hour) {
+    s_active_start_hour = DEFAULT_ACTIVE_START_HOUR;
+    s_active_end_hour = DEFAULT_ACTIVE_END_HOUR;
+    persist_write_int(PERSIST_KEY_ACTIVE_START_HOUR, s_active_start_hour);
+    persist_write_int(PERSIST_KEY_ACTIVE_END_HOUR, s_active_end_hour);
+  }
+  if (s_auto_dismiss_duration < 0 || s_auto_dismiss_duration > 120) {
+    s_auto_dismiss_duration = DEFAULT_AUTO_DISMISS_DURATION;
+    persist_write_int(PERSIST_KEY_AUTO_DISMISS_DURATION, s_auto_dismiss_duration);
+  }
   // Load history blob
   if (persist_exists(PERSIST_KEY_HISTORY)) {
     int bytes_read = persist_read_data(PERSIST_KEY_HISTORY, s_history, sizeof(s_history));
@@ -1934,15 +1972,29 @@ static void main_menu_window_unload(Window *window) {
 // ============================================================================
 // AppMessage Handler
 // ============================================================================
+static int tuple_to_int(const Tuple *t, int fallback) {
+  if (!t) return fallback;
+  if (t->type == TUPLE_CSTRING) {
+    return t->value->cstring ? atoi(t->value->cstring) : fallback;
+  } else if (t->type == TUPLE_INT) {
+    if (t->length == 1) return t->value->int8;
+    if (t->length == 2) return t->value->int16;
+    return (int)t->value->int32;
+  } else if (t->type == TUPLE_UINT) {
+    if (t->length == 1) return t->value->uint8;
+    if (t->length == 2) return t->value->uint16;
+    return (int)t->value->uint32;
+  }
+  return fallback;
+}
+
 static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   // Language
   Tuple *lang_t = dict_find(iter, MESSAGE_KEY_LANGUAGE);
   if (lang_t) {
-    if (lang_t->type == TUPLE_CSTRING) {
-      s_language = (AppLanguage)(lang_t->value->cstring[0] - '0');
-    } else {
-      s_language = (AppLanguage)lang_t->value->uint8;
-    }
+    int lang_val = tuple_to_int(lang_t, LANG_DE);
+    if (lang_val < LANG_DE || lang_val > LANG_EN) lang_val = LANG_DE;
+    s_language = (AppLanguage)lang_val;
     persist_write_int(PERSIST_KEY_LANGUAGE, s_language);
     if (s_main_menu_layer) menu_layer_reload_data(s_main_menu_layer);
     if (s_settings_menu_layer) menu_layer_reload_data(s_settings_menu_layer);
@@ -1951,19 +2003,27 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   // Daily Goal
   Tuple *goal_t = dict_find(iter, MESSAGE_KEY_DAILY_GOAL);
   if (goal_t) {
-    s_daily_goal = goal_t->value->uint16;
+    int goal_val = tuple_to_int(goal_t, DEFAULT_DAILY_GOAL);
+    if (goal_val < 5) goal_val = 5;
+    if (goal_val > 500) goal_val = 500;
+    s_daily_goal = (uint16_t)goal_val;
     persist_write_int(PERSIST_KEY_DAILY_GOAL, s_daily_goal);
-    if (s_effective_daily_goal < s_daily_goal) {
+    if (s_effective_daily_goal < s_daily_goal || s_effective_daily_goal > 2000) {
       s_effective_daily_goal = s_daily_goal;
       persist_write_int(PERSIST_KEY_EFFECTIVE_GOAL, s_effective_daily_goal);
     }
+    update_app_glance();
+    if (s_main_menu_layer) menu_layer_reload_data(s_main_menu_layer);
     if (s_settings_menu_layer) menu_layer_reload_data(s_settings_menu_layer);
   }
 
   // Reminder Interval
   Tuple *interval_t = dict_find(iter, MESSAGE_KEY_REMINDER_INTERVAL);
   if (interval_t) {
-    s_reminder_interval = interval_t->value->uint16;
+    int interval_val = tuple_to_int(interval_t, DEFAULT_REMINDER_INTERVAL);
+    if (interval_val < 15) interval_val = 15;
+    if (interval_val > 240) interval_val = 240;
+    s_reminder_interval = (uint16_t)interval_val;
     persist_write_int(PERSIST_KEY_REMINDER_INTERVAL, s_reminder_interval);
     if (s_settings_menu_layer) menu_layer_reload_data(s_settings_menu_layer);
   }
@@ -1971,7 +2031,10 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   // Active Start Hour
   Tuple *start_t = dict_find(iter, MESSAGE_KEY_ACTIVE_START_HOUR);
   if (start_t) {
-    s_active_start_hour = start_t->value->uint8;
+    int start_val = tuple_to_int(start_t, DEFAULT_ACTIVE_START_HOUR);
+    if (start_val < 0) start_val = 0;
+    if (start_val > 23) start_val = 23;
+    s_active_start_hour = (uint8_t)start_val;
     persist_write_int(PERSIST_KEY_ACTIVE_START_HOUR, s_active_start_hour);
     if (s_settings_menu_layer) menu_layer_reload_data(s_settings_menu_layer);
   }
@@ -1979,7 +2042,10 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   // Active End Hour
   Tuple *end_t = dict_find(iter, MESSAGE_KEY_ACTIVE_END_HOUR);
   if (end_t) {
-    s_active_end_hour = end_t->value->uint8;
+    int end_val = tuple_to_int(end_t, DEFAULT_ACTIVE_END_HOUR);
+    if (end_val < 0) end_val = 0;
+    if (end_val > 23) end_val = 23;
+    s_active_end_hour = (uint8_t)end_val;
     persist_write_int(PERSIST_KEY_ACTIVE_END_HOUR, s_active_end_hour);
     if (s_settings_menu_layer) menu_layer_reload_data(s_settings_menu_layer);
   }
@@ -1987,32 +2053,24 @@ static void inbox_received_handler(DictionaryIterator *iter, void *context) {
   // Auto-Dismiss Duration
   Tuple *auto_dismiss_t = dict_find(iter, MESSAGE_KEY_AUTO_DISMISS_DURATION);
   if (auto_dismiss_t) {
-    s_auto_dismiss_duration = auto_dismiss_t->value->int32;
+    int dismiss_val = tuple_to_int(auto_dismiss_t, DEFAULT_AUTO_DISMISS_DURATION);
+    if (dismiss_val < 0) dismiss_val = 0;
+    if (dismiss_val > 120) dismiss_val = 120;
+    s_auto_dismiss_duration = dismiss_val;
     persist_write_int(PERSIST_KEY_AUTO_DISMISS_DURATION, s_auto_dismiss_duration);
   }
 
   // Strict Mode
   Tuple *strict_mode_t = dict_find(iter, MESSAGE_KEY_STRICT_MODE);
   if (strict_mode_t) {
-    s_strict_mode = strict_mode_t->value->int32 == 1;
+    s_strict_mode = tuple_to_int(strict_mode_t, 0) == 1;
     persist_write_bool(PERSIST_KEY_STRICT_MODE, s_strict_mode);
   }
 
   // Reminder Style
   Tuple *style_t = dict_find(iter, MESSAGE_KEY_REMINDER_STYLE);
   if (style_t) {
-    int style_val = 0;
-    if (style_t->type == TUPLE_CSTRING) {
-      style_val = style_t->value->cstring[0] - '0';
-    } else if (style_t->type == TUPLE_INT) {
-      if (style_t->length == 1) style_val = style_t->value->int8;
-      else if (style_t->length == 2) style_val = style_t->value->int16;
-      else style_val = style_t->value->int32;
-    } else if (style_t->type == TUPLE_UINT) {
-      if (style_t->length == 1) style_val = style_t->value->uint8;
-      else if (style_t->length == 2) style_val = style_t->value->uint16;
-      else style_val = (int)style_t->value->uint32;
-    }
+    int style_val = tuple_to_int(style_t, REMINDER_STYLE_CLASSIC);
     if (style_val < REMINDER_STYLE_CLASSIC || style_val > REMINDER_STYLE_PASSIVE_AGGRESSIVE) {
       style_val = REMINDER_STYLE_CLASSIC;
     }

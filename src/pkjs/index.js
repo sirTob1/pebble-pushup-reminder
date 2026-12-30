@@ -64,34 +64,45 @@ Pebble.addEventListener('showConfiguration', function(e) {
   Pebble.openURL(clay.generateUrl());
 });
 
+function unwrapClayValue(entry) {
+  if (entry && typeof entry === 'object' && entry.value !== undefined) {
+    return entry.value;
+  }
+  return entry;
+}
+
 Pebble.addEventListener('webviewclosed', function(e) {
   if (e && !e.response) {
     return;
   }
 
-  // Get the keys and values from each config item
-  var dict = clay.getSettings(e.response);
+  // Pass convert=false so Clay returns named keys (e.g. "DAILY_GOAL") instead of
+  // numeric messageKey strings ("10001"), ensuring every field is properly parsed as an integer.
+  var dict = clay.getSettings(e.response, false);
 
   // Extract and validate settings before sending via the Gadgetbridge wrapper
   var msg = {};
   for (var key in dict) {
     if (dict.hasOwnProperty(key)) {
+      var rawVal = unwrapClayValue(dict[key]);
       if (key === 'LANGUAGE') {
-        msg[key] = clampInt(dict[key], 0, 1, 0);
+        msg[key] = clampInt(rawVal, 0, 1, 0);
       } else if (key === 'REMINDER_STYLE') {
-        msg[key] = clampInt(dict[key], 0, 2, 0);
+        msg[key] = clampInt(rawVal, 0, 2, 0);
       } else if (key === 'DAILY_GOAL') {
-        msg[key] = clampInt(dict[key], 5, 500, 30);
+        msg[key] = clampInt(rawVal, 5, 500, 30);
       } else if (key === 'REMINDER_INTERVAL') {
-        msg[key] = snapToStep(dict[key], 15, 15, 240, 60);
+        msg[key] = snapToStep(rawVal, 15, 15, 240, 60);
       } else if (key === 'ACTIVE_START_HOUR') {
-        msg[key] = clampInt(dict[key], 0, 23, 8);
+        msg[key] = clampInt(rawVal, 0, 23, 8);
       } else if (key === 'ACTIVE_END_HOUR') {
-        msg[key] = clampInt(dict[key], 0, 23, 20);
+        msg[key] = clampInt(rawVal, 0, 23, 20);
       } else if (key === 'AUTO_DISMISS_DURATION') {
-        msg[key] = snapToStep(dict[key], 5, 0, 120, 20);
+        msg[key] = snapToStep(rawVal, 5, 0, 120, 20);
+      } else if (key === 'STRICT_MODE') {
+        msg[key] = (rawVal === true || rawVal === 1 || rawVal === '1' || rawVal === 'true') ? 1 : 0;
       } else {
-        msg[key] = dict[key];
+        msg[key] = rawVal;
       }
     }
   }
@@ -108,7 +119,7 @@ Pebble.addEventListener('webviewclosed', function(e) {
     }
   }
 
-  // Persist sanitized values as strings for select/input controls on next open
+  // Persist sanitized values for select/input controls and STRICT_MODE toggle on next open
   try {
     var stored = JSON.parse(localStorage.getItem("clay-settings") || "{}");
     var stringKeys = [
@@ -125,6 +136,9 @@ Pebble.addEventListener('webviewclosed', function(e) {
       if (msg[sk] !== undefined) {
         stored[sk] = String(msg[sk]);
       }
+    }
+    if (msg.STRICT_MODE !== undefined) {
+      stored.STRICT_MODE = (msg.STRICT_MODE === 1);
     }
     localStorage.setItem("clay-settings", JSON.stringify(stored));
   } catch (err) {}
