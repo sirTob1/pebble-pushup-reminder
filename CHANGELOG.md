@@ -16,6 +16,7 @@ All notable changes to this project will be documented in this file.
 - **Repository & Documentation Cleanup (US-27):** Removed obsolete temporary files and one-off scripts from the project root, moved asset generator scripts to `scripts/`, untracked `.lock-waf_linux2_build`, and updated `README.md` and `coding_guidelines.md` to match the current feature set and `<major>.<minor>` Pebble versioning convention.
 
 ### Fixed
+- **Smartphone Settings Integer Parsing & Self-Healing (US-30):** Fixed a bug where saving settings from the new scroll-safe smartphone controls sent string values (e.g., `"30"`) that were misinterpreted as ASCII bytes on the watch (e.g., `12339`). `src/pkjs/index.js` now extracts named Clay keys (`getSettings(response, false)`) and converts all numeric values to validated integers, while `src/c/main.c` parses all numeric tuples via `tuple_to_int()` and automatically heals out-of-range persisted values on startup.
 - **Snooze Menu Localization (US-27):** Localized all Snooze duration options on the watch (`1 Stunde` / `1 Hour`, `4 Stunden` / `4 Hours`, `8 Stunden` / `8 Hours`, `Bis morgen` / `Until Tomorrow`) so they respect the selected app language.
 - **Snooze Window Memory Cleanup (US-27):** Added missing `window_destroy(s_snooze_menu_window)` in `deinit()` on watchapp exit.
 - **Docker Build Script Resources (US-27):** Fixed `docker_build.sh` to copy the `resources/` directory into the build container so `IMAGE_MENU_ICON` is included reliably during builds.
