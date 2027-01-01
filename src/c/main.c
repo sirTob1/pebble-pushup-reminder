@@ -2,6 +2,12 @@
 #include <stdlib.h>
 #include "quotes.h"
 
+// Platform-safe colors (high-contrast monochrome on PBL_BW / flint)
+#define COLOR_HEADER_PRIMARY  PBL_IF_COLOR_ELSE(GColorCobaltBlue, GColorBlack)
+#define COLOR_HEADER_REMINDER PBL_IF_COLOR_ELSE(GColorRed, GColorBlack)
+#define COLOR_HEADER_SUCCESS  PBL_IF_COLOR_ELSE(GColorIslamicGreen, GColorBlack)
+#define COLOR_TEXT_MUTED      PBL_IF_COLOR_ELSE(GColorDarkGray, GColorBlack)
+
 // ============================================================================
 // Constants & Persist Keys
 // ============================================================================
@@ -779,7 +785,7 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
   if (s_reminder_style == REMINDER_STYLE_CLASSIC || s_current_reminder_quote[0] == '\0') {
     // Classic layout (unchanged)
     int header_h = 36;
-    graphics_context_set_fill_color(ctx, GColorRed);
+    graphics_context_set_fill_color(ctx, COLOR_HEADER_REMINDER);
     graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
 
     graphics_context_set_text_color(ctx, GColorWhite);
@@ -799,7 +805,7 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
                        GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
 
     // Label
-    graphics_context_set_text_color(ctx, GColorDarkGray);
+    graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
     graphics_draw_text(ctx, translate("Pushups heute", "Push-ups today"),
                        fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                        GRect(10, header_h + 65, bounds.size.w - 20, 24),
@@ -819,7 +825,7 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
   int footer_y = 0;
   get_quote_layout_metrics(bounds, &header_h, &footer_y);
 
-  graphics_context_set_fill_color(ctx, GColorRed);
+  graphics_context_set_fill_color(ctx, COLOR_HEADER_REMINDER);
   graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
 
   static char header_buf[32];
@@ -843,7 +849,7 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
 #endif
 
   // Compact footer hint
-  graphics_context_set_text_color(ctx, GColorDarkGray);
+  graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
 #ifdef PBL_ROUND
   graphics_draw_text(ctx, "SEL: Log | UP: Snooze",
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
@@ -1032,11 +1038,7 @@ static void feedback_layer_update_proc(Layer *layer, GContext *ctx) {
   int footer_y = 0;
   get_quote_layout_metrics(bounds, &header_h, &footer_y);
 
-#if defined(PBL_COLOR)
-  GColor hdr_color = s_feedback_goal_met ? GColorIslamicGreen : GColorCobaltBlue;
-#else
-  GColor hdr_color = GColorBlack;
-#endif
+  GColor hdr_color = s_feedback_goal_met ? COLOR_HEADER_SUCCESS : COLOR_HEADER_PRIMARY;
   graphics_context_set_fill_color(ctx, hdr_color);
   graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
 
@@ -1067,7 +1069,7 @@ static void feedback_layer_update_proc(Layer *layer, GContext *ctx) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 #endif
 
-  graphics_context_set_text_color(ctx, GColorDarkGray);
+  graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
 #ifdef PBL_ROUND
   graphics_draw_text(ctx, fb_ftr_buf,
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
@@ -1207,7 +1209,7 @@ static void picker_layer_update_proc(Layer *layer, GContext *ctx) {
 
   // Header bar
   int header_h = 30;
-  graphics_context_set_fill_color(ctx, GColorCobaltBlue);
+  graphics_context_set_fill_color(ctx, COLOR_HEADER_PRIMARY);
   graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, title,
@@ -1234,7 +1236,7 @@ static void picker_layer_update_proc(Layer *layer, GContext *ctx) {
   // UP/DOWN arrows
   int arrow_y_up = header_h + 8;
   int arrow_y_dn = bounds.size.h - 22;
-  graphics_context_set_fill_color(ctx, GColorDarkGray);
+  graphics_context_set_fill_color(ctx, COLOR_TEXT_MUTED);
 
   // Up arrow (triangle)
   GPoint up_pts[3] = {
@@ -1259,7 +1261,7 @@ static void picker_layer_update_proc(Layer *layer, GContext *ctx) {
   gpath_destroy(dn_path);
 
   // Hint footer
-  graphics_context_set_text_color(ctx, GColorDarkGray);
+  graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
   graphics_draw_text(ctx, translate("SEL: Speichern | BACK: Abbruch",
                                      "SEL: Save | BACK: Cancel"),
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
@@ -1453,7 +1455,7 @@ static void quicklog_layer_update_proc(Layer *layer, GContext *ctx) {
 
   // Header
   int header_h = 30;
-  graphics_context_set_fill_color(ctx, GColorCobaltBlue);
+  graphics_context_set_fill_color(ctx, COLOR_HEADER_PRIMARY);
   graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
   graphics_context_set_text_color(ctx, GColorWhite);
   graphics_draw_text(ctx, translate("QUICK LOG", "QUICK LOG"),
@@ -1473,7 +1475,7 @@ static void quicklog_layer_update_proc(Layer *layer, GContext *ctx) {
   // Arrows
   int arrow_y_up = header_h + 8;
   int arrow_y_dn = bounds.size.h - 22;
-  graphics_context_set_fill_color(ctx, GColorDarkGray);
+  graphics_context_set_fill_color(ctx, COLOR_TEXT_MUTED);
 
   GPoint up_pts[3] = {
     {bounds.size.w / 2, arrow_y_up},
@@ -1496,7 +1498,7 @@ static void quicklog_layer_update_proc(Layer *layer, GContext *ctx) {
   gpath_destroy(dn_path);
 
   // Hint
-  graphics_context_set_text_color(ctx, GColorDarkGray);
+  graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
   graphics_draw_text(ctx, translate("SEL: Speichern | BACK: Abbruch",
                                      "SEL: Save | BACK: Cancel"),
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
@@ -2016,7 +2018,8 @@ static void main_menu_window_unload(Window *window) {
 static int tuple_to_int(const Tuple *t, int fallback) {
   if (!t) return fallback;
   if (t->type == TUPLE_CSTRING) {
-    return (t->length > 0 && t->value->cstring[0] != '\0') ? atoi(t->value->cstring) : fallback;
+    const char *str = t->value->cstring;
+    return (t->length > 0 && str[0] != '\0') ? atoi(str) : fallback;
   } else if (t->type == TUPLE_INT) {
     if (t->length == 1) return t->value->int8;
     if (t->length == 2) return t->value->int16;

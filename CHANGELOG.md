@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [2.6] - 2027-01-01
 
 ### Added
+- **Pebble 2 Duo (`flint`) Platform Support (US-36):** Added `"flint"` to `pebble.targetPlatforms` in `package.json`, guarded all color-only constants in `src/c/main.c` via semantic `PBL_IF_COLOR_ELSE` macros for crisp, high-contrast monochrome rendering across all watch screens, verified resource bundling (`IMAGE_MENU_ICON`, `QUOTES_DE`, `QUOTES_EN`) across all 4 platforms (`basalt`, `chalk`, `emery`, `flint`), and resolved the GCC 14 `-Wzero-length-bounds` warning in `tuple_to_int()`.
 - **Full JSON Backup & File-Based Restore (US-31):** Added a dedicated **Backup & Restore (JSON)** section in the smartphone settings alongside the existing CSV export.
   - **Export:** Download a compact, versioned `pushups-backup-YYYY-MM-DD.json` file containing app settings, complete workout history (`[timestamp, count]`), and cached adaptive watch state (with a **Copy JSON** fallback textarea for WebViews that block downloads).
   - **File-Based Restore:** Select a `.json` backup file directly via file picker (`<input type="file">` + `FileReader`, max. 2 MB), always accessible even when local history is empty after a reinstall. Strictly validates JSON backups (version 1) and shows a preview summary or clear error message before restoring.
