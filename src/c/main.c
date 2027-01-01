@@ -732,7 +732,7 @@ static TextLayer* create_centered_quote_layer(Layer *parent,
                                               int top_y,
                                               int bottom_y) {
   GRect bounds = layer_get_bounds(parent);
-  int h_inset = PBL_IF_ROUND_ELSE(16, 8);
+  int h_inset = PBL_IF_ROUND_ELSE(bounds.size.w >= 240 ? 22 : 16, 8);
   int avail_w = bounds.size.w - 2 * h_inset;
   int avail_h = bottom_y - top_y;
   if (avail_h < 24) avail_h = 24;
@@ -756,7 +756,7 @@ static TextLayer* create_centered_quote_layer(Layer *parent,
   text_layer_set_overflow_mode(tl, GTextOverflowModeWordWrap);
   text_layer_set_text(tl, text);
 #ifdef PBL_ROUND
-  text_layer_enable_screen_text_flow_and_paging(tl, 8);
+  text_layer_enable_screen_text_flow_and_paging(tl, (bounds.size.w >= 240) ? 10 : 8);
 #endif
   layer_add_child(parent, text_layer_get_layer(tl));
   return tl;
@@ -764,8 +764,13 @@ static TextLayer* create_centered_quote_layer(Layer *parent,
 
 static void get_quote_layout_metrics(GRect bounds, int *header_h, int *footer_y) {
 #ifdef PBL_ROUND
-  *header_h = 44;
-  *footer_y = bounds.size.h - 32;
+  if (bounds.size.h >= 240) {
+    *header_h = 56;
+    *footer_y = bounds.size.h - 46;
+  } else {
+    *header_h = 44;
+    *footer_y = bounds.size.h - 32;
+  }
 #else
   *header_h = (bounds.size.h >= 200) ? 40 : 32;
   *footer_y = bounds.size.h - 20;
@@ -783,7 +788,41 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
   if (s_reminder_style == REMINDER_STYLE_CLASSIC || s_current_reminder_quote[0] == '\0') {
-    // Classic layout (unchanged)
+    // Classic layout
+    static char progress_buf[32];
+    snprintf(progress_buf, sizeof(progress_buf), "%d / %d", s_daily_count, s_effective_daily_goal);
+
+#ifdef PBL_ROUND
+    bool large = (bounds.size.h >= 240);
+    int header_h = large ? 58 : 44;
+    graphics_context_set_fill_color(ctx, COLOR_HEADER_REMINDER);
+    graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
+
+    graphics_context_set_text_color(ctx, GColorWhite);
+    graphics_draw_text(ctx, translate("PUSHUP ZEIT!", "PUSHUP TIME!"),
+                       fonts_get_system_font(large ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD),
+                       large ? GRect(36, 24, bounds.size.w - 72, 28)
+                             : GRect(22, 16, bounds.size.w - 44, 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+
+    graphics_context_set_text_color(ctx, GColorBlack);
+    graphics_draw_text(ctx, progress_buf,
+                       fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD),
+                       GRect(16, bounds.size.h / 2 - (large ? 34 : 28), bounds.size.w - 32, 50),
+                       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+
+    graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
+    graphics_draw_text(ctx, translate("Pushups heute", "Push-ups today"),
+                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(20, bounds.size.h / 2 + (large ? 18 : 14), bounds.size.w - 40, 24),
+                       GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+
+    graphics_draw_text(ctx, "SEL: Log | UP: Snooze",
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       large ? GRect(42, bounds.size.h - 46, bounds.size.w - 84, 20)
+                             : GRect(24, bounds.size.h - 32, bounds.size.w - 48, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
     int header_h = 36;
     graphics_context_set_fill_color(ctx, COLOR_HEADER_REMINDER);
     graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
@@ -795,9 +834,6 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
 
     // Progress display
-    static char progress_buf[32];
-    snprintf(progress_buf, sizeof(progress_buf), "%d / %d", s_daily_count, s_effective_daily_goal);
-
     graphics_context_set_text_color(ctx, GColorBlack);
     graphics_draw_text(ctx, progress_buf,
                        fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD),
@@ -817,6 +853,7 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
                        fonts_get_system_font(FONT_KEY_GOTHIC_14),
                        GRect(4, bounds.size.h - 20, bounds.size.w - 8, 16),
                        GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+#endif
     return;
   }
 
@@ -833,10 +870,17 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
 
   graphics_context_set_text_color(ctx, GColorWhite);
 #ifdef PBL_ROUND
-  graphics_draw_text(ctx, header_buf,
-                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(20, 16, bounds.size.w - 40, 24),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (bounds.size.h >= 240) {
+    graphics_draw_text(ctx, header_buf,
+                       fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(36, 24, bounds.size.w - 72, 28),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  } else {
+    graphics_draw_text(ctx, header_buf,
+                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(20, 16, bounds.size.w - 40, 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 #else
   const char *hdr_font = (bounds.size.w >= 180) ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD;
   int hdr_text_h = (bounds.size.w >= 180) ? 28 : 22;
@@ -851,10 +895,17 @@ static void reminder_layer_update_proc(Layer *layer, GContext *ctx) {
   // Compact footer hint
   graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
 #ifdef PBL_ROUND
-  graphics_draw_text(ctx, "SEL: Log | UP: Snooze",
-                     fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(24, footer_y, bounds.size.w - 48, 18),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (bounds.size.h >= 240) {
+    graphics_draw_text(ctx, "SEL: Log | UP: Snooze",
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(42, footer_y, bounds.size.w - 84, 20),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  } else {
+    graphics_draw_text(ctx, "SEL: Log | UP: Snooze",
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(24, footer_y, bounds.size.w - 48, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 #else
   graphics_draw_text(ctx, "SEL: Log | UP: Snooze",
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
@@ -1054,10 +1105,17 @@ static void feedback_layer_update_proc(Layer *layer, GContext *ctx) {
 
   graphics_context_set_text_color(ctx, GColorWhite);
 #ifdef PBL_ROUND
-  graphics_draw_text(ctx, fb_hdr_buf,
-                     fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(20, 16, bounds.size.w - 40, 24),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (bounds.size.h >= 240) {
+    graphics_draw_text(ctx, fb_hdr_buf,
+                       fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
+                       GRect(36, 24, bounds.size.w - 72, 28),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  } else {
+    graphics_draw_text(ctx, fb_hdr_buf,
+                       fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
+                       GRect(20, 16, bounds.size.w - 40, 24),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 #else
   const char *hdr_font = (bounds.size.w >= 180) ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD;
   int hdr_text_h = (bounds.size.w >= 180) ? 28 : 22;
@@ -1071,10 +1129,17 @@ static void feedback_layer_update_proc(Layer *layer, GContext *ctx) {
 
   graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
 #ifdef PBL_ROUND
-  graphics_draw_text(ctx, fb_ftr_buf,
-                     fonts_get_system_font(FONT_KEY_GOTHIC_14),
-                     GRect(24, footer_y, bounds.size.w - 48, 18),
-                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  if (bounds.size.h >= 240) {
+    graphics_draw_text(ctx, fb_ftr_buf,
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(42, footer_y, bounds.size.w - 84, 20),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  } else {
+    graphics_draw_text(ctx, fb_ftr_buf,
+                       fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                       GRect(24, footer_y, bounds.size.w - 48, 18),
+                       GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+  }
 #else
   graphics_draw_text(ctx, fb_ftr_buf,
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
@@ -1208,6 +1273,18 @@ static void picker_layer_update_proc(Layer *layer, GContext *ctx) {
   }
 
   // Header bar
+#ifdef PBL_ROUND
+  bool large = (bounds.size.h >= 240);
+  int header_h = large ? 56 : 44;
+  graphics_context_set_fill_color(ctx, COLOR_HEADER_PRIMARY);
+  graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
+  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_draw_text(ctx, title,
+                     fonts_get_system_font(large ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD),
+                     large ? GRect(36, 24, bounds.size.w - 72, 28)
+                           : GRect(22, 16, bounds.size.w - 44, 24),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
   int header_h = 30;
   graphics_context_set_fill_color(ctx, COLOR_HEADER_PRIMARY);
   graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
@@ -1216,6 +1293,7 @@ static void picker_layer_update_proc(Layer *layer, GContext *ctx) {
                      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                      GRect(4, 4, bounds.size.w - 8, header_h - 4),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#endif
 
   // Value display
   static char val_buf[16];
@@ -1230,12 +1308,21 @@ static void picker_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_text_color(ctx, GColorBlack);
   graphics_draw_text(ctx, val_buf,
                      fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD),
+#ifdef PBL_ROUND
+                     GRect(16, bounds.size.h / 2 - 26, bounds.size.w - 32, 50),
+#else
                      GRect(10, bounds.size.h / 2 - 30, bounds.size.w - 20, 50),
+#endif
                      GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
 
   // UP/DOWN arrows
+#ifdef PBL_ROUND
+  int arrow_y_up = header_h + (large ? 14 : 8);
+  int arrow_y_dn = bounds.size.h - (large ? 68 : 48);
+#else
   int arrow_y_up = header_h + 8;
   int arrow_y_dn = bounds.size.h - 22;
+#endif
   graphics_context_set_fill_color(ctx, COLOR_TEXT_MUTED);
 
   // Up arrow (triangle)
@@ -1262,11 +1349,20 @@ static void picker_layer_update_proc(Layer *layer, GContext *ctx) {
 
   // Hint footer
   graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
+#ifdef PBL_ROUND
+  graphics_draw_text(ctx, translate("SEL: OK | BACK: Abbruch",
+                                     "SEL: Save | BACK: Cancel"),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     large ? GRect(42, bounds.size.h - 46, bounds.size.w - 84, 20)
+                           : GRect(24, bounds.size.h - 30, bounds.size.w - 48, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
   graphics_draw_text(ctx, translate("SEL: Speichern | BACK: Abbruch",
                                      "SEL: Save | BACK: Cancel"),
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(4, bounds.size.h - 16, bounds.size.w - 8, 16),
                      GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+#endif
 }
 
 static void picker_up_handler(ClickRecognizerRef recognizer, void *context) {
@@ -1319,7 +1415,12 @@ static void confirm_window_load(Window *window) {
   Layer *window_layer = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(window_layer);
   
+#ifdef PBL_ROUND
+  s_confirm_text_layer = text_layer_create(GRect(16, bounds.size.h / 2 - 50, bounds.size.w - 32, 110));
+  text_layer_enable_screen_text_flow_and_paging(s_confirm_text_layer, (bounds.size.w >= 240) ? 10 : 8);
+#else
   s_confirm_text_layer = text_layer_create(GRect(0, bounds.size.h / 2 - 40, bounds.size.w, 100));
+#endif
   text_layer_set_text_alignment(s_confirm_text_layer, GTextAlignmentCenter);
   text_layer_set_font(s_confirm_text_layer, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD));
   
@@ -1454,6 +1555,18 @@ static void quicklog_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_fill_rect(ctx, bounds, 0, GCornerNone);
 
   // Header
+#ifdef PBL_ROUND
+  bool large = (bounds.size.h >= 240);
+  int header_h = large ? 56 : 44;
+  graphics_context_set_fill_color(ctx, COLOR_HEADER_PRIMARY);
+  graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
+  graphics_context_set_text_color(ctx, GColorWhite);
+  graphics_draw_text(ctx, translate("QUICK LOG", "QUICK LOG"),
+                     fonts_get_system_font(large ? FONT_KEY_GOTHIC_24_BOLD : FONT_KEY_GOTHIC_18_BOLD),
+                     large ? GRect(36, 24, bounds.size.w - 72, 28)
+                           : GRect(22, 16, bounds.size.w - 44, 24),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
   int header_h = 30;
   graphics_context_set_fill_color(ctx, COLOR_HEADER_PRIMARY);
   graphics_fill_rect(ctx, GRect(0, 0, bounds.size.w, header_h), 0, GCornerNone);
@@ -1462,6 +1575,7 @@ static void quicklog_layer_update_proc(Layer *layer, GContext *ctx) {
                      fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
                      GRect(4, 4, bounds.size.w - 8, header_h - 4),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#endif
 
   // Count display
   static char ql_buf[8];
@@ -1469,12 +1583,21 @@ static void quicklog_layer_update_proc(Layer *layer, GContext *ctx) {
   graphics_context_set_text_color(ctx, GColorBlack);
   graphics_draw_text(ctx, ql_buf,
                      fonts_get_system_font(FONT_KEY_BITHAM_42_BOLD),
+#ifdef PBL_ROUND
+                     GRect(16, bounds.size.h / 2 - 26, bounds.size.w - 32, 50),
+#else
                      GRect(10, bounds.size.h / 2 - 30, bounds.size.w - 20, 50),
+#endif
                      GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
 
   // Arrows
+#ifdef PBL_ROUND
+  int arrow_y_up = header_h + (large ? 14 : 8);
+  int arrow_y_dn = bounds.size.h - (large ? 68 : 48);
+#else
   int arrow_y_up = header_h + 8;
   int arrow_y_dn = bounds.size.h - 22;
+#endif
   graphics_context_set_fill_color(ctx, COLOR_TEXT_MUTED);
 
   GPoint up_pts[3] = {
@@ -1499,11 +1622,20 @@ static void quicklog_layer_update_proc(Layer *layer, GContext *ctx) {
 
   // Hint
   graphics_context_set_text_color(ctx, COLOR_TEXT_MUTED);
+#ifdef PBL_ROUND
+  graphics_draw_text(ctx, translate("SEL: OK | BACK: Abbruch",
+                                     "SEL: Save | BACK: Cancel"),
+                     fonts_get_system_font(FONT_KEY_GOTHIC_14),
+                     large ? GRect(42, bounds.size.h - 46, bounds.size.w - 84, 20)
+                           : GRect(24, bounds.size.h - 30, bounds.size.w - 48, 18),
+                     GTextOverflowModeTrailingEllipsis, GTextAlignmentCenter, NULL);
+#else
   graphics_draw_text(ctx, translate("SEL: Speichern | BACK: Abbruch",
                                      "SEL: Save | BACK: Cancel"),
                      fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(4, bounds.size.h - 16, bounds.size.w - 8, 16),
                      GTextOverflowModeWordWrap, GTextAlignmentCenter, NULL);
+#endif
 }
 
 static void quicklog_up_handler(ClickRecognizerRef recognizer, void *context) {
