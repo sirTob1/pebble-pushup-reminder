@@ -2016,7 +2016,7 @@ static void main_menu_window_unload(Window *window) {
 static int tuple_to_int(const Tuple *t, int fallback) {
   if (!t) return fallback;
   if (t->type == TUPLE_CSTRING) {
-    return t->value->cstring ? atoi(t->value->cstring) : fallback;
+    return (t->length > 0 && t->value->cstring[0] != '\0') ? atoi(t->value->cstring) : fallback;
   } else if (t->type == TUPLE_INT) {
     if (t->length == 1) return t->value->int8;
     if (t->length == 2) return t->value->int16;

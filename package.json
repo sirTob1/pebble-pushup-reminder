@@ -1,7 +1,7 @@
 {
   "name": "pebble-pushup-reminder",
   "author": "Antigravity",
-  "version": "2.6",
+  "version": "2.7",
   "keywords": [
     "pebble-app"
   ],
@@ -11,7 +11,7 @@
   },
   "dependencies": {},
   "pebble": {
-    "versionLabel": "2.6",
+    "versionLabel": "2.7",
     "displayName": "Pushups",
     "uuid": "b91d2938-16e5-472d-88f5-d6023ab945a1",
     "sdkVersion": "3",

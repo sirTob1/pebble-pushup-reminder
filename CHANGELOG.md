@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [2.7] - 2027-01-01
+
+### Changed
+- **Modern Pebble SDK Build Toolchain (US-33):** Added a self-contained repository [`Dockerfile`](Dockerfile) installing Python 3.12, `pebble-tool` 5.5.x, Node.js, and Pebble SDK 4.44+ (with `.dockerignore` and `.gitattributes` enforcing LF endings for shell scripts). Updated `docker_build.sh` to build cleanly without the legacy Python 2.7 `rebble/pebble-sdk` image or the `report_memory_usage.py` patch, and updated `README.md` build instructions accordingly.
+
+### Fixed
+- **SDK 4.44 Compiler Compatibility (US-33):** Fixed a `-Werror=address` build error in `tuple_to_int()` (`src/c/main.c`) triggered by the newer ARM GCC 14 toolchain by checking `t->length > 0 && t->value->cstring[0] != '\0'` instead of comparing the flexible array address to `NULL`.
+
 ## [2.6] - 2026-12-30
 
 ### Added

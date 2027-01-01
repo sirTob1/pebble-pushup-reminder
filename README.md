@@ -16,20 +16,24 @@ Get stronger every day right from your wrist! **Pebble Pushups** is your ultimat
 - **Native Watch Launcher Integration**: Includes a custom high-contrast menu icon in the Pebble app drawer across `basalt`, `chalk`, and `emery` smartwatches.
 
 ## 🛠️ Build Instructions
-Since the official Pebble SDK is no longer actively maintained natively for modern OS, we use a Docker container (`rebble/pebble-sdk`) together with [`docker_build.sh`](docker_build.sh) to safely build the app and work around legacy Python 2.7 SDK issues.
+This repository includes a self-contained [`Dockerfile`](Dockerfile) running the modern Pebble SDK (4.44+ via `pebble-tool` 5.x on Python 3.12) together with [`docker_build.sh`](docker_build.sh), replacing the legacy Python 2.7 `rebble/pebble-sdk` image.
 
 1. Ensure you have [Docker](https://www.docker.com/) installed and running on your machine.
 2. Clone this repository and open a terminal in the project root folder.
-3. *(Optional, after editing `src/config-page/` or `src/pkjs/backup-utils.js`)* Rebuild the single-file offline settings bundle:
+3. *(One-time setup, or when updating the `Dockerfile`)* Build the local Pebble SDK Docker image:
+   ```bash
+   docker build -t pebble-sdk-modern .
+   ```
+4. *(Optional, after editing `src/config-page/` or `src/pkjs/backup-utils.js`)* Rebuild the single-file offline settings bundle:
    ```bash
    npm run build:config
    ```
-4. Run the build script inside the Pebble SDK container:
+5. Run the build script inside the Pebble SDK container:
    ```bash
-   docker run --rm -v "%cd%:/app" -w /app rebble/pebble-sdk bash /app/docker_build.sh
+   docker run --rm -v "%cd%:/app" -w /app pebble-sdk-modern bash /app/docker_build.sh
    ```
    *(On macOS/Linux/PowerShell, replace `%cd%` with `$(pwd)` or `${PWD}`)*
-5. The compiled app will be generated at `build/app.pbw`.
+6. The compiled app will be generated at `build/app.pbw`.
 
 ## 📱 Installation (Sideloading)
 1. Transfer the compiled `.pbw` file from `build/` to your smartphone (e.g., via Google Drive, Dropbox, or local file transfer).
