@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [2.5] - 2027-01-01
+## [2.6] - 2027-01-01
 
 ### Added
 - **Full JSON Backup & File-Based Restore (US-31):** Added a dedicated **Backup & Restore (JSON)** section in the smartphone settings alongside the existing CSV export.
@@ -10,12 +10,9 @@ All notable changes to this project will be documented in this file.
   - **File-Based Restore:** Select a `.json` backup file directly via file picker (`<input type="file">` + `FileReader`, max. 2 MB), always accessible even when local history is empty after a reinstall. Strictly validates JSON backups (version 1) and shows a preview summary or clear error message before restoring.
   - **Merge & Replace Modes:** Choose **Merge** (combines workout history with deduplication, keeps current settings and adaptive goal, and raises today's watch count only if higher) or **Replace** (overwrites history, settings, and adaptive watch state after explicit confirmation).
 - **Two-Way Watch State Sync (US-31):** Added `WATCH_STATE_SYNC` (`10012`) and `RESTORE_WATCH_STATE` (`10013`) AppMessages (and increased `app_message_open` buffers to `512`/`256`). Restores performed while the watch is disconnected are queued in `pending_watch_restore` and applied automatically on next connection before `REQUEST_SYNC` runs.
-- **Context-Aware Reminder Quotes (US-28):** Added an opt-in **Reminder Style** (`Erinnerungs-Stil`) setting with three modes: **Classic** (default, unchanged), **Motivator**, and **Passive-Aggressive** (Duolingo-style), configurable both on the smartphone (Clay) and directly in the watch Settings menu without phone reconnects overwriting watch-side changes.
-- **Curated Bilingual Quote Sets & Flash Storage (US-28):** Bundled 440 offline UTF-8 quotes (220 DE + 220 EN; 110 per active style) as raw Pebble Flash resources (`QUOTES_DE`, `QUOTES_EN`) generated and validated via `scripts/generate_quotes.js`, loaded one quote at a time with minimal RAM usage and persistent non-repeating shuffle rotation.
-- **Context & Escalation Engine (US-28):** Reminders adapt to daily progress (`start`, `in_progress`, `final_stretch` with remaining count), evening streak warnings (within 2 hours of `ACTIVE_END_HOUR` for streaks ≥ 2), and a daily ignore/snooze escalation counter that resets on day rollover or successful logging.
-- **Quote-Focused Reminder & Post-Log Feedback UI (US-28):** Active quote modes display compact progress in the header and center the wrapped quote across `basalt`, `chalk`, and `emery`. Logging pushups via Quick Log displays a brief style-matching confirmation quote (partial progress vs. goal reached) that auto-closes after 3 seconds or on any button press.
 
 ### Changed
+- **Pebble Manifest v2 & Zero-Permissions Model (US-35):** Migrated `package.json` to `"manifestVersion": 2` and `"usesPermissions": []` (retaining `"capabilities": ["configurable"]`, offline `data:text/html` config page, and Gadgetbridge dual-key compatibility) so the latest Pebble mobile app transparently shows zero required permissions instead of treating the app as a legacy v1 app.
 - **Local Offline Canvas Bar Chart (US-34):** Removed the external `cdn.jsdelivr.net/npm/chart.js` dependency and obsolete offline fallback from the smartphone settings page (`src/config-page/`), replacing it with a lightweight, ES5-compatible HTML5 `<canvas>` bar chart. Supports high-DPI rendering (`devicePixelRatio`), automatic X-axis label skipping, clean integer Y-axis ticks, Light/Dark mode theming (`#FF5500` accent), bilingual readout, and interactive tap-to-inspect details across all timeframes (`7`, `30`, `365`, `all`).
 - **Modern Pebble SDK Build Toolchain (US-33):** Added a self-contained repository [`Dockerfile`](Dockerfile) installing Python 3.12, `pebble-tool` 5.5.x, Node.js, and Pebble SDK 4.44+ (with `.dockerignore` and `.gitattributes` enforcing LF endings for shell scripts). Updated `docker_build.sh` to build cleanly without the legacy Python 2.7 `rebble/pebble-sdk` image or the `report_memory_usage.py` patch, and updated `README.md` build instructions accordingly.
 - **Modern Custom Offline Settings Page (US-32):** Replaced `pebble-clay` (`config.js` / `custom-clay.js`) with a self-contained, framework-free offline configuration page (`src/config-page/` bundled via `scripts/build_config_page.js` into `src/pkjs/config-page.generated.js`).
@@ -23,12 +20,24 @@ All notable changes to this project will be documented in this file.
   - **Full Dynamic Bilingual Support:** All headings, labels, descriptions, options, buttons, dashboard labels, status banners, and modal texts dynamically switch between German and English (while keeping `Language / Sprache` bilingual).
   - **Cleaner Architecture:** Removed the legacy `data:text/html` `<iframe>` + `postMessage` workaround for Chart.js, reused `src/pkjs/backup-utils.js` directly without code duplication, and replaced `window.confirm()` for Replace-mode backup restore with a styled confirmation modal.
   - **Zero Runtime Dependencies & Full Backwards Compatibility:** Removed `pebble-clay` from `package.json`, preserved `localStorage` keys (`clay-settings`, `pushup_history`, `watch_state`, `pending_watch_restore`) and Gadgetbridge dual-key AppMessages, and left all watch-side C code (`src/c/`) untouched.
+
+### Fixed
+- **SDK 4.44 Compiler Compatibility (US-33):** Fixed a `-Werror=address` build error in `tuple_to_int()` (`src/c/main.c`) triggered by the newer ARM GCC 14 toolchain by checking `t->length > 0 && t->value->cstring[0] != '\0'` instead of comparing the flexible array address to `NULL`.
+
+## [2.5] - 2026-12-30
+
+### Added
+- **Context-Aware Reminder Quotes (US-28):** Added an opt-in **Reminder Style** (`Erinnerungs-Stil`) setting with three modes: **Classic** (default, unchanged), **Motivator**, and **Passive-Aggressive** (Duolingo-style), configurable both on the smartphone (Clay) and directly in the watch Settings menu without phone reconnects overwriting watch-side changes.
+- **Curated Bilingual Quote Sets & Flash Storage (US-28):** Bundled 440 offline UTF-8 quotes (220 DE + 220 EN; 110 per active style) as raw Pebble Flash resources (`QUOTES_DE`, `QUOTES_EN`) generated and validated via `scripts/generate_quotes.js`, loaded one quote at a time with minimal RAM usage and persistent non-repeating shuffle rotation.
+- **Context & Escalation Engine (US-28):** Reminders adapt to daily progress (`start`, `in_progress`, `final_stretch` with remaining count), evening streak warnings (within 2 hours of `ACTIVE_END_HOUR` for streaks ≥ 2), and a daily ignore/snooze escalation counter that resets on day rollover or successful logging.
+- **Quote-Focused Reminder & Post-Log Feedback UI (US-28):** Active quote modes display compact progress in the header and center the wrapped quote across `basalt`, `chalk`, and `emery`. Logging pushups via Quick Log displays a brief style-matching confirmation quote (partial progress vs. goal reached) that auto-closes after 3 seconds or on any button press.
+
+### Changed
 - **Scroll-Safe Smartphone Settings (US-29):** Replaced all five configuration sliders (`Minimum Goal`, `Reminder Interval`, `Active Start/End Hour`, `Auto-Dismiss Duration`) in the `pebble-clay` settings page with scroll-safe native dropdowns and a validated numeric input field (`5–500`), preventing accidental value changes while scrolling (with seamless migration of existing saved settings and `start < end` hour validation).
 - **Consistent Minimum Goal Range (US-27):** Aligned the minimum selectable daily goal to `5` pushups (in steps of 5 up to 500) across both the watch settings picker and the smartphone configuration page.
 - **Repository & Documentation Cleanup (US-27):** Removed obsolete temporary files and one-off scripts from the project root, moved asset generator scripts to `scripts/`, untracked `.lock-waf_linux2_build`, and updated `README.md` and `coding_guidelines.md` to match the current feature set and `<major>.<minor>` Pebble versioning convention.
 
 ### Fixed
-- **SDK 4.44 Compiler Compatibility (US-33):** Fixed a `-Werror=address` build error in `tuple_to_int()` (`src/c/main.c`) triggered by the newer ARM GCC 14 toolchain by checking `t->length > 0 && t->value->cstring[0] != '\0'` instead of comparing the flexible array address to `NULL`.
 - **Smartphone Settings Integer Parsing & Self-Healing (US-30):** Fixed a bug where saving settings from the new scroll-safe smartphone controls sent string values (e.g., `"30"`) that were misinterpreted as ASCII bytes on the watch (e.g., `12339`). `src/pkjs/index.js` now extracts named Clay keys (`getSettings(response, false)`) and converts all numeric values to validated integers, while `src/c/main.c` parses all numeric tuples via `tuple_to_int()` and automatically heals out-of-range persisted values on startup.
 - **Snooze Menu Localization (US-27):** Localized all Snooze duration options on the watch (`1 Stunde` / `1 Hour`, `4 Stunden` / `4 Hours`, `8 Stunden` / `8 Hours`, `Bis morgen` / `Until Tomorrow`) so they respect the selected app language.
 - **Snooze Window Memory Cleanup (US-27):** Added missing `window_destroy(s_snooze_menu_window)` in `deinit()` on watchapp exit.
