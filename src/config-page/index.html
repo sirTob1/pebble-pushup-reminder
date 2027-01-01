@@ -6,7 +6,6 @@
   <meta name="color-scheme" content="light dark">
   <title>Pushups</title>
   <style>/*__STYLES__*/</style>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js" async id="chartjs-cdn"></script>
 </head>
 <body>
   <div class="page">
@@ -137,12 +136,11 @@
                 </select>
               </div>
 
-              <div id="chart-view" class="chart-container">
-                <canvas id="pushups-chart"></canvas>
-                <div id="chart-offline-fallback" class="offline-fallback hidden">
-                  <p id="chart-offline-text">Chart could not be loaded (offline or CDN blocked).</p>
-                  <button type="button" class="btn btn-secondary btn-sm" id="btn-switch-to-table">Show Table View</button>
+              <div id="chart-view" class="chart-wrapper">
+                <div class="chart-container">
+                  <canvas id="pushups-chart"></canvas>
                 </div>
+                <div id="chart-selection" class="chart-selection" aria-live="polite"></div>
               </div>
 
               <div id="table-view" class="table-container hidden">

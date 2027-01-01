@@ -47,8 +47,7 @@
       viewChart: 'Diagramm',
       viewTable: 'Tabelle',
       chartLabel: 'Liegestütze',
-      chartOffline: 'Diagramm konnte nicht geladen werden (offline oder CDN blockiert).',
-      showTableBtn: 'Tabelle anzeigen',
+      chartTapHint: 'Tippe auf einen Balken für Details',
       tableDate: 'Datum',
       tableCount: 'Liegestütze',
       summaryTotal: 'Gesamt im Zeitraum: ',
@@ -124,8 +123,7 @@
       viewChart: 'Chart',
       viewTable: 'Table',
       chartLabel: 'Pushups',
-      chartOffline: 'Chart could not be loaded (offline or CDN blocked).',
-      showTableBtn: 'Show Table View',
+      chartTapHint: 'Tap a bar for details',
       tableDate: 'Date',
       tableCount: 'Pushups',
       summaryTotal: 'Total Pushups in Period: ',
@@ -380,8 +378,9 @@
   }
 
   // ---- Dashboard state & rendering ----
-  var chartInstance = null;
-  var chartLoadFailed = false;
+  var selectedBarIndex = -1;
+  var lastChartLayout = null;
+  var lastTimeline = null;
   var activeTimeframe = safeStorageGet('dashboard_timeframe', '7');
   var activeViewMode = safeStorageGet('dashboard_view', 'chart');
   if (activeTimeframe !== '7' && activeTimeframe !== '30' && activeTimeframe !== '365' && activeTimeframe !== 'all') {
@@ -444,64 +443,181 @@
     return { labels: labels, values: values, sum: sum };
   }
 
-  function renderChart(labels, values) {
-    var canvas = el('pushups-chart');
-    var fallback = el('chart-offline-fallback');
-    if (!canvas || !fallback) return;
+  function computeNiceYAxis(maxVal) {
+    if (maxVal <= 0) {
+      return { yMax: 4, step: 1 };
+    }
+    var targetTicks = 4;
+    var rawStep = Math.max(1, Math.ceil(maxVal / targetTicks));
+    var mag = Math.pow(10, Math.floor(Math.log(rawStep) / Math.LN10));
+    var norm = rawStep / mag;
+    var niceNorm;
+    if (norm <= 1) niceNorm = 1;
+    else if (norm <= 2) niceNorm = 2;
+    else if (norm <= 2.5) niceNorm = 2.5;
+    else if (norm <= 5) niceNorm = 5;
+    else niceNorm = 10;
+    var step = Math.max(1, Math.ceil(niceNorm * mag));
+    var yMax = Math.ceil(maxVal / step) * step;
+    if (yMax < step) yMax = step;
+    return { yMax: yMax, step: step };
+  }
 
-    if (typeof window.Chart !== 'function') {
-      if (chartLoadFailed) {
-        hideEl(canvas);
-        showEl(fallback);
-      }
+  function fillTopRoundedRect(ctx, x, y, w, h, r) {
+    if (w < 3 || h < 2 || r <= 0) {
+      ctx.fillRect(x, y, w, h);
       return;
     }
+    var radius = Math.min(r, w / 2, h);
+    ctx.beginPath();
+    ctx.moveTo(x, y + h);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h);
+    ctx.closePath();
+    ctx.fill();
+  }
 
-    hideEl(fallback);
-    showEl(canvas);
+  function updateChartSelectionReadout() {
+    var readout = el('chart-selection');
+    if (!readout) return;
+    if (selectedBarIndex >= 0 && lastTimeline && selectedBarIndex < lastTimeline.labels.length) {
+      readout.textContent =
+        lastTimeline.labels[selectedBarIndex] + ' — ' +
+        lastTimeline.values[selectedBarIndex] + ' ' + t('chartLabel');
+      readout.className = 'chart-selection is-active';
+    } else {
+      readout.textContent = t('chartTapHint');
+      readout.className = 'chart-selection';
+    }
+  }
+
+  function renderChart(labels, values) {
+    var canvas = el('pushups-chart');
+    if (!canvas || !canvas.getContext) return;
+
+    lastTimeline = { labels: labels, values: values };
+    if (selectedBarIndex >= labels.length) {
+      selectedBarIndex = -1;
+    }
+
+    var container = canvas.parentElement || canvas;
+    var rect = container.getBoundingClientRect ? container.getBoundingClientRect() : null;
+    var cssW = (rect && rect.width > 0) ? Math.floor(rect.width - 8) : 300;
+    var cssH = (rect && rect.height > 0) ? Math.floor(rect.height - 12) : 180;
+    if (cssW < 120) cssW = 300;
+    if (cssH < 80) cssH = 180;
+
+    var dpr = Math.min(window.devicePixelRatio || 1, 3);
+    canvas.width = Math.round(cssW * dpr);
+    canvas.height = Math.round(cssH * dpr);
+
+    var ctx = canvas.getContext('2d');
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, cssW, cssH);
 
     var dark = isDarkMode();
     var tickColor = dark ? '#a1a1aa' : '#6b7280';
-    var gridColor = dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.06)';
+    var gridColor = dark ? 'rgba(255, 255, 255, 0.08)' : 'rgba(0, 0, 0, 0.07)';
+    var axisColor = dark ? 'rgba(255, 255, 255, 0.16)' : 'rgba(0, 0, 0, 0.14)';
+    var barColor = '#FF5500';
+    var barActiveColor = dark ? '#ff7a33' : '#d93d00';
+    var slotHighlight = dark ? 'rgba(255, 85, 0, 0.18)' : 'rgba(255, 85, 0, 0.12)';
 
-    if (chartInstance) {
-      try { chartInstance.destroy(); } catch (err) {}
-      chartInstance = null;
+    var n = values.length;
+    if (n === 0) {
+      lastChartLayout = null;
+      updateChartSelectionReadout();
+      return;
     }
 
-    var ctx = canvas.getContext('2d');
-    chartInstance = new window.Chart(ctx, {
-      type: 'bar',
-      data: {
-        labels: labels,
-        datasets: [{
-          label: t('chartLabel'),
-          data: values,
-          backgroundColor: '#FF5500',
-          hoverBackgroundColor: '#e03e00',
-          borderRadius: 4,
-          maxBarThickness: 28
-        }]
-      },
-      options: {
-        responsive: true,
-        maintainAspectRatio: false,
-        plugins: {
-          legend: { display: false }
-        },
-        scales: {
-          y: {
-            beginAtZero: true,
-            ticks: { precision: 0, color: tickColor },
-            grid: { color: gridColor }
-          },
-          x: {
-            ticks: { color: tickColor, maxRotation: 0, autoSkip: true },
-            grid: { display: false }
-          }
-        }
+    var maxVal = 0;
+    for (var m = 0; m < n; m++) {
+      if (values[m] > maxVal) maxVal = values[m];
+    }
+    var yAxis = computeNiceYAxis(maxVal);
+    var yMax = yAxis.yMax;
+    var yStep = yAxis.step;
+
+    ctx.font = '11px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+    var padLeft = Math.max(28, Math.ceil(ctx.measureText(String(yMax)).width) + 10);
+    var padTop = 10;
+    var padRight = 8;
+    var padBottom = 22;
+    var plotW = Math.max(10, cssW - padLeft - padRight);
+    var plotH = Math.max(10, cssH - padTop - padBottom);
+    var baseY = padTop + plotH;
+
+    // Horizontal gridlines & Y-axis labels
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.lineWidth = 1;
+    for (var tick = 0; tick <= yMax; tick += yStep) {
+      var gy = Math.round(baseY - (tick / yMax) * plotH) + 0.5;
+      ctx.strokeStyle = tick === 0 ? axisColor : gridColor;
+      ctx.beginPath();
+      ctx.moveTo(padLeft, gy);
+      ctx.lineTo(cssW - padRight, gy);
+      ctx.stroke();
+
+      ctx.fillStyle = tickColor;
+      ctx.fillText(String(tick), padLeft - 6, gy);
+    }
+
+    // Bars & selected-slot highlight
+    var slotW = plotW / n;
+    var gap = n <= 14 ? Math.min(8, slotW * 0.28) : (n <= 45 ? Math.min(3, slotW * 0.22) : (slotW > 3 ? 1 : 0));
+    var barW = Math.max(1, Math.min(28, slotW - gap));
+    var cornerR = barW >= 6 ? 4 : (barW >= 3 ? 2 : 0);
+
+    for (var i = 0; i < n; i++) {
+      var slotX = padLeft + i * slotW;
+      if (i === selectedBarIndex) {
+        ctx.fillStyle = slotHighlight;
+        ctx.fillRect(slotX, padTop, Math.max(1, slotW), plotH);
       }
-    });
+
+      var val = values[i];
+      if (val > 0) {
+        var barH = Math.max(2, (val / yMax) * plotH);
+        var bx = slotX + (slotW - barW) / 2;
+        var by = baseY - barH;
+        ctx.fillStyle = (i === selectedBarIndex) ? barActiveColor : barColor;
+        fillTopRoundedRect(ctx, bx, by, barW, barH, cornerR);
+      }
+    }
+
+    // X-axis labels with automatic skipping
+    var minLabelSpacing = Math.max(38, ctx.measureText('31.12.').width + 10);
+    var maxLabels = Math.max(2, Math.floor(plotW / minLabelSpacing));
+    var labelStep = Math.max(1, Math.ceil(n / maxLabels));
+    var lastDrawnCenter = -Infinity;
+
+    ctx.fillStyle = tickColor;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'top';
+
+    for (var idx = 0; idx < n; idx++) {
+      var isStep = (idx % labelStep === 0);
+      var isLast = (idx === n - 1);
+      if (!isStep && !isLast) continue;
+
+      var center = padLeft + idx * slotW + slotW / 2;
+      if (isLast && !isStep && (center - lastDrawnCenter) < minLabelSpacing * 0.85) {
+        continue;
+      }
+
+      var lbl = labels[idx];
+      var halfW = ctx.measureText(lbl).width / 2;
+      var drawX = Math.max(padLeft + halfW, Math.min(cssW - padRight - halfW, center));
+      ctx.fillText(lbl, drawX, baseY + 6);
+      lastDrawnCenter = center;
+    }
+
+    lastChartLayout = { padLeft: padLeft, plotW: plotW, count: n };
+    updateChartSelectionReadout();
   }
 
   function renderDashboard() {
@@ -614,8 +730,6 @@
       }
     }
 
-    setText('chart-offline-text', t('chartOffline'));
-    setText('btn-switch-to-table', t('showTableBtn'));
     setText('table-head-date', t('tableDate'));
     setText('table-head-count', t('tableCount'));
     setText('btn-export-csv', t('exportCsv'));
@@ -706,41 +820,45 @@
     });
   }
 
-  // ---- Event Listeners: Chart.js CDN & Theme Changes ----
-  var chartScript = el('chartjs-cdn');
-  var chartTimeout = null;
-
-  function onChartReady() {
-    if (chartTimeout) {
-      clearTimeout(chartTimeout);
-      chartTimeout = null;
-    }
-    chartLoadFailed = false;
-    renderDashboard();
+  // ---- Event Listeners: Offline Chart Interactions, Theme & Resize ----
+  var chartCanvas = el('pushups-chart');
+  if (chartCanvas) {
+    chartCanvas.addEventListener('click', function(ev) {
+      if (!lastChartLayout || !lastTimeline || lastChartLayout.count <= 0) return;
+      var rect = chartCanvas.getBoundingClientRect();
+      var x = ev.clientX - rect.left;
+      var relX = x - lastChartLayout.padLeft;
+      if (relX < 0 || relX > lastChartLayout.plotW) {
+        if (selectedBarIndex !== -1) {
+          selectedBarIndex = -1;
+          renderChart(lastTimeline.labels, lastTimeline.values);
+        }
+        return;
+      }
+      var idx = Math.floor((relX / lastChartLayout.plotW) * lastChartLayout.count);
+      if (idx < 0) idx = 0;
+      if (idx >= lastChartLayout.count) idx = lastChartLayout.count - 1;
+      selectedBarIndex = (selectedBarIndex === idx) ? -1 : idx;
+      renderChart(lastTimeline.labels, lastTimeline.values);
+    });
   }
 
-  function onChartFail() {
-    if (chartTimeout) {
-      clearTimeout(chartTimeout);
-      chartTimeout = null;
-    }
-    if (typeof window.Chart !== 'function') {
-      chartLoadFailed = true;
-      renderDashboard();
-    }
-  }
-
-  if (chartScript && typeof window.Chart !== 'function') {
-    chartScript.addEventListener('load', onChartReady);
-    chartScript.addEventListener('error', onChartFail);
-    chartTimeout = setTimeout(onChartFail, 4000);
-  }
+  var resizeTimer = null;
+  window.addEventListener('resize', function() {
+    if (resizeTimer) clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function() {
+      resizeTimer = null;
+      if (activeViewMode === 'chart') {
+        renderDashboard();
+      }
+    }, 100);
+  });
 
   try {
     if (window.matchMedia) {
       var colorSchemeMq = window.matchMedia('(prefers-color-scheme: dark)');
       var onSchemeChange = function() {
-        if (activeViewMode === 'chart' && typeof window.Chart === 'function') {
+        if (activeViewMode === 'chart') {
           renderDashboard();
         }
       };
@@ -757,6 +875,7 @@
   if (timeframeSelect) {
     timeframeSelect.addEventListener('change', function(ev) {
       activeTimeframe = ev.target.value;
+      selectedBarIndex = -1;
       safeStorageSet('dashboard_timeframe', activeTimeframe);
       renderDashboard();
     });
@@ -766,15 +885,6 @@
   if (viewSelect) {
     viewSelect.addEventListener('change', function(ev) {
       activeViewMode = ev.target.value;
-      safeStorageSet('dashboard_view', activeViewMode);
-      renderDashboard();
-    });
-  }
-
-  var switchTableBtn = el('btn-switch-to-table');
-  if (switchTableBtn) {
-    switchTableBtn.addEventListener('click', function() {
-      activeViewMode = 'table';
       safeStorageSet('dashboard_view', activeViewMode);
       renderDashboard();
     });
